@@ -16,25 +16,25 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
 
 /**
- * 손으로 돌리는 검증용 테스트다. VERIFY_LOCKFILE을 주지 않으면 건너뛴다.
- * 실제 package-lock.json을 실제 OSV로 점검하고 Grype JSON 결과와 비교해 build/verification/comparison.txt에 쓴다.
- *   VERIFY_LOCKFILE=<package-lock.json> VERIFY_GRYPE_JSON=<grype -o json 결과> ./gradlew test --tests '*JuiceShopComparisonTest' -i
+ * 손으로 돌리는 검증용 테스트다. VERIFY_INPUT을 주지 않으면 건너뛴다.
+ * 의존성 파일(package-lock.json이나 CycloneDX SBOM)을 실제 OSV로 점검하고 Grype JSON 결과와 비교해 build/verification/comparison.txt에 쓴다.
+ *   VERIFY_INPUT=<의존성 파일> VERIFY_GRYPE_JSON=<grype -o json 결과> ./gradlew test --tests '*GrypeComparisonTest' -i
  */
-@EnabledIfEnvironmentVariable(named = "VERIFY_LOCKFILE", matches = ".+")
-@DisplayName("Juice Shop 비교 (직접 실행용)")
-class JuiceShopComparisonTest : MySqlIntegrationTest() {
+@EnabledIfEnvironmentVariable(named = "VERIFY_INPUT", matches = ".+")
+@DisplayName("Grype 비교 (직접 실행용)")
+class GrypeComparisonTest : MySqlIntegrationTest() {
     @Autowired lateinit var dependencyImporter: DependencyImporter
     @Autowired lateinit var projectRepository: ProjectRepository
     @Autowired lateinit var jdbcTemplate: JdbcTemplate
 
     @Test
-    @DisplayName("Juice Shop의 package-lock.json을 점검해 Grype 결과와 비교한다")
+    @DisplayName("의존성 파일을 점검해 Grype 결과와 비교한다")
     fun compare_with_grype() {
-        val lockfile = Files.readString(Path.of(System.getenv("VERIFY_LOCKFILE")))
+        val input = Files.readString(Path.of(System.getenv("VERIFY_INPUT")))
         val grypeJson = Files.readString(Path.of(System.getenv("VERIFY_GRYPE_JSON")))
-        val projectId = projectRepository.save(Project("juice-shop", "juice-shop.example.com")).id!!
+        val projectId = projectRepository.save(Project("verify", "verify.example.com")).id!!
 
-        val imported = dependencyImporter.import(projectId, lockfile)
+        val imported = dependencyImporter.import(projectId, input)
 
         // 가져온 직후 자동 점검(#33)이 끝나기를 기다린다. 성공하면 점검 시각이, 실패하면 오류가 기록된다.
         Awaitility.await().atMost(Duration.ofMinutes(20)).pollInterval(Duration.ofSeconds(2)).until {
