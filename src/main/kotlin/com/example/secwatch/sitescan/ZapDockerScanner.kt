@@ -18,6 +18,7 @@ import java.time.Duration
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import org.springframework.web.util.HtmlUtils
@@ -30,6 +31,7 @@ class ZapDockerScanner(
     @Value("\${secwatch.site-scan.spider-minutes:1}") private val spiderMinutes: Int,
     @Value("\${secwatch.site-scan.timeout:5m}") private val timeout: Duration,
 ) : SiteScanner {
+    private val log = LoggerFactory.getLogger(ZapDockerScanner::class.java)
 
     override fun scan(target: SiteScanTarget): String {
         val targetUrl = target.url
@@ -43,7 +45,7 @@ class ZapDockerScanner(
             val workDir = Files.createDirectory(privateDir.resolve("wrk"))
             Files.setPosixFilePermissions(workDir, PosixFilePermissions.fromString("rwxrwxrwx"))
             Files.writeString(workDir.resolve(PLAN_FILE), plan(containerUrl, target.credentials))
-            run(command(containerName, workDir), containerName, privateDir.resolve("zap.log"))
+            run(command(containerName, workDir), containerName, privateDir.resolve("zap.log"), secretsOf(target.credentials))
 
             val report = workDir.resolve(REPORT_FILE)
             if (!Files.isRegularFile(report)) throw SiteScanFailedException("ZAP이 결과 파일을 만들지 않았습니다.")
@@ -110,9 +112,7 @@ class ZapDockerScanner(
 
     /** 결과를 DB에 저장하기 전에, 어느 규칙이 요청 내용을 옮겨 적었더라도 인증 정보가 남지 않게 값마다 가린다. */
     private fun maskCredentials(rawJson: String, credentials: SiteCredentials): String {
-        val token = Base64.getEncoder().encodeToString("${credentials.username}:${credentials.password}".toByteArray(Charsets.UTF_8))
-        val secrets = listOf(token, "${credentials.username}:${credentials.password}", HtmlUtils.htmlEscape(credentials.password), credentials.password)
-            .distinct().sortedByDescending { secret -> secret.length }
+        val secrets = secretsOf(credentials)
         val root = try {
             REPORT_MAPPER.readTree(rawJson)
         } catch (e: JsonProcessingException) {
@@ -122,8 +122,17 @@ class ZapDockerScanner(
         return REPORT_MAPPER.writeValueAsString(root)
     }
 
+    private fun secretsOf(credentials: SiteCredentials?): List<String> {
+        if (credentials == null) return emptyList()
+        val token = Base64.getEncoder().encodeToString("${credentials.username}:${credentials.password}".toByteArray(Charsets.UTF_8))
+        return listOf(token, "${credentials.username}:${credentials.password}", HtmlUtils.htmlEscape(credentials.password), credentials.password)
+            .distinct().sortedByDescending { secret -> secret.length }
+    }
+
+    private fun masked(text: String, secrets: List<String>) = secrets.fold(text) { current, secret -> current.replace(secret, MASK) }
+
     private fun maskTextValues(node: JsonNode, secrets: List<String>) {
-        fun masked(text: String) = secrets.fold(text) { current, secret -> current.replace(secret, MASK) }
+        fun masked(text: String) = masked(text, secrets)
         when (node) {
             is ObjectNode -> node.fieldNames().asSequence().toList().forEach { name ->
                 val child = node.get(name)
@@ -152,7 +161,7 @@ class ZapDockerScanner(
         zapImage, "zap.sh", "-cmd", "-addoninstall", BETA_PASSIVE_RULES, "-autorun", "/zap/wrk/$PLAN_FILE",
     )
 
-    private fun run(command: List<String>, containerName: String, logFile: Path) {
+    private fun run(command: List<String>, containerName: String, logFile: Path, secrets: List<String>) {
         val process = try {
             ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logFile.toFile()).start()
         } catch (e: IOException) {
@@ -175,7 +184,26 @@ class ZapDockerScanner(
             throw SiteScanFailedException("점검이 중단됐습니다.")
         }
         if (!finished) throw SiteScanFailedException("점검이 제한 시간 안에 끝나지 않았습니다.")
-        if (process.exitValue() != 0) throw SiteScanFailedException("ZAP 실행에 실패했습니다(종료 코드 ${process.exitValue()}).")
+        if (process.exitValue() != 0) throw SiteScanFailedException(failureMessage(logFile, process.exitValue(), secrets))
+    }
+
+    /** 로그를 지우기 전에 실패 이유를 읽는다. 아는 원인은 고칠 방법이 보이는 문구로 바꾸고, 모르는 원인은 서버 로그에만 남긴다. */
+    private fun failureMessage(logFile: Path, exitCode: Int, secrets: List<String>): String {
+        val lines = try {
+            Files.readAllLines(logFile)
+        } catch (e: IOException) {
+            emptyList()
+        }
+        if (lines.any { line -> DOCKER_DOWN in line }) return "Docker가 켜져 있지 않습니다. Docker를 켠 뒤 다시 점검해 주세요."
+        val failures = lines.dropWhile { line -> line.trim() != PLAN_FAILURES }.drop(1)
+            .takeWhile { line -> line.startsWith("\t") }.map { line -> line.trim() }
+        val accessFailure = failures.firstOrNull { line -> ACCESS_FAILED in line }
+        if (accessFailure != null) {
+            return if (UNKNOWN_HOST.any { marker -> marker in accessFailure }) "사이트 주소를 찾지 못했습니다. 도메인이 맞는지 확인해 주세요."
+            else "사이트에 접속하지 못했습니다. 사이트가 켜져 있는지 확인해 주세요."
+        }
+        if (failures.isNotEmpty()) log.warn("ZAP 점검이 실패했습니다. 종료 코드={}, 실패={}", exitCode, masked(failures.joinToString(" | "), secrets))
+        return "ZAP 실행에 실패했습니다(종료 코드 $exitCode)."
     }
 
     private fun removeContainer(containerName: String) {
@@ -223,6 +251,10 @@ class ZapDockerScanner(
         const val REPORT_FILE = "report.json"
         const val CLEANUP_SECONDS = 10L
         const val MASK = "******"
+        const val PLAN_FAILURES = "Automation plan failures:"
+        const val ACCESS_FAILED = "failed to access URL"
+        const val DOCKER_DOWN = "Cannot connect to the Docker daemon"
+        val UNKNOWN_HOST = listOf("Name or service not known", "UnknownHost", "No address associated with hostname")
 
         // 이 규칙은 Basic 인증 헤더를 보면 아이디와 비밀번호를 풀어서 결과에 적는다. 헤더는 우리가 붙인 것이라 끈다.
         // YAML에서 따옴표 없는 off는 false로 읽혀서 따옴표를 붙인다.
