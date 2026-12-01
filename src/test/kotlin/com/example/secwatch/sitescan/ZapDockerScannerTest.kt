@@ -11,9 +11,13 @@ import org.awaitility.Awaitility
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 
 @DisplayName("Docker로 ZAP 실행")
+@ExtendWith(OutputCaptureExtension::class)
 class ZapDockerScannerTest {
     @TempDir lateinit var tempDir: Path
 
@@ -278,6 +282,45 @@ class ZapDockerScannerTest {
     @DisplayName("ZAP이 0이 아닌 값으로 끝나면 점검 실패다")
     fun non_zero_exit_code_fails() {
         assertThat(messageOf { scanner("$writeReport; exit 1").scan(target("http://localhost:3000")) }).isEqualTo("ZAP 실행에 실패했습니다(종료 코드 1).")
+    }
+
+    private fun planFailure(line: String) = "printf 'Automation plan failures:\\n\\t%s\\n' '$line'; exit 1"
+
+    @Test
+    @DisplayName("주소를 찾지 못해 실패하면 도메인을 확인하라고 알려준다")
+    fun unknown_host_explains_domain() {
+        val body = planFailure("Job spider failed to access URL https://no.example.com check that it is valid : no.example.com: Name or service not known")
+
+        assertThat(messageOf { scanner(body).scan(target("https://no.example.com")) })
+            .isEqualTo("사이트 주소를 찾지 못했습니다. 도메인이 맞는지 확인해 주세요.")
+    }
+
+    @Test
+    @DisplayName("사이트에 접속하지 못해 실패하면 사이트가 켜져 있는지 확인하라고 알려준다")
+    fun connection_refused_explains_site_is_down() {
+        val body = planFailure("Job spider failed to access URL http://host.docker.internal:8799 : Connect to http://host.docker.internal:8799 failed: Connection refused")
+
+        assertThat(messageOf { scanner(body).scan(target("http://localhost:8799")) })
+            .isEqualTo("사이트에 접속하지 못했습니다. 사이트가 켜져 있는지 확인해 주세요.")
+    }
+
+    @Test
+    @DisplayName("Docker가 꺼져 있어 실패하면 Docker를 켜라고 알려준다")
+    fun docker_daemon_down_explains_docker() {
+        val body = "echo 'docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?.'; exit 125"
+
+        assertThat(messageOf { scanner(body).scan(target("http://localhost:3000")) })
+            .isEqualTo("Docker가 켜져 있지 않습니다. Docker를 켠 뒤 다시 점검해 주세요.")
+    }
+
+    @Test
+    @DisplayName("모르는 실패면 종료 코드만 알려주고, 실패 줄은 인증 정보를 가려 서버 로그에 남긴다")
+    fun unknown_failure_is_logged_without_credentials(output: CapturedOutput) {
+        val body = planFailure("Job report failed for user:topsecret and $basicToken")
+
+        assertThat(messageOf { scanner(body).scan(target("http://localhost:3000", credentials)) })
+            .isEqualTo("ZAP 실행에 실패했습니다(종료 코드 1).")
+        assertThat(output.out).contains("Job report failed for").doesNotContain("topsecret").doesNotContain(basicToken)
     }
 
     @Test
