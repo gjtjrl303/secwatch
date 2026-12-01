@@ -1,5 +1,6 @@
 package com.example.secwatch.web
 
+import com.example.secwatch.application.CheckProgress
 import com.example.secwatch.application.CheckRequest
 import com.example.secwatch.application.CheckTrigger
 import com.example.secwatch.application.ProjectSetup
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.servlet.mvc.support.RedirectAttributes
 import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseBody
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.util.UriComponentsBuilder
 
@@ -100,6 +102,8 @@ class PageController(
     private val siteScanRecorder: SiteScanRecorder,
     private val siteScanTargets: SiteScanTargets,
     private val checkTrigger: CheckTrigger,
+    private val progressViews: ProgressViews,
+    private val checkProgress: CheckProgress,
 ) {
     @GetMapping("/")
     fun dashboard(model: Model): String {
@@ -150,6 +154,13 @@ class PageController(
         "redirect:/projects/$id"
     } catch (e: SecwatchException) {
         renderDetail(id, model, e.message, null, null, ALL, tab = TAB_SETTINGS)
+    }
+
+    @GetMapping("/projects/{id}/check-status")
+    @ResponseBody
+    fun checkStatus(@PathVariable id: Long): CheckStatusView {
+        projectManagement.get(id)
+        return progressViews.of(id)
     }
 
     @PostMapping("/projects/{id}/checks")
@@ -235,6 +246,8 @@ class PageController(
         val project = projectManagement.get(id)
         model.addAttribute("tab", tab)
         model.addAttribute("siteAccessError", siteAccessError)
+        model.addAttribute("progress", progressViews.of(id))
+        model.addAttribute("libraryRunning", checkProgress.isActive(id))
         addSiteScan(model, id, project.domain, siteScanError)
         val findings = findingService.list(id, null, null)
         val explanations = findingService.explanations(findings.map { finding -> finding.primaryVulnerabilityId })

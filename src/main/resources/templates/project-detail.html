@@ -25,12 +25,30 @@
         <div class="actions">
             <a class="button" th:href="@{/}">목록으로</a>
             <form method="post" th:action="@{/projects/{id}/checks(id=${project.id})}">
-                <button type="submit">지금 점검</button>
+                <button type="submit" th:disabled="${libraryRunning}">지금 점검</button>
             </form>
             <a class="button primary" th:href="@{/projects/{id}(id=${project.id},tab='settings')}">파일 다시 올리기</a>
         </div>
     </header>
     <p th:if="${checkMessage}" class="notice" role="status" th:text="${checkMessage}"></p>
+    <section th:if="${progress.running}" id="progress" class="progress" aria-live="polite" aria-label="점검 진행 상황"
+             th:attr="data-status-url=@{/projects/{id}/check-status(id=${project.id})}">
+        <div class="progress-panel" th:each="panel : ${progress.panels}">
+            <div class="progress-head">
+                <strong th:text="${panel.title}"></strong>
+                <span th:if="${panel.note}" class="progress-note" th:text="${panel.note}"></span>
+            </div>
+            <ol class="steps">
+                <li th:each="step : ${panel.steps}" th:class="'step is-' + ${step.state}" th:attr="aria-current=${step.state == 'current'} ? 'step' : null">
+                    <span class="dot" aria-hidden="true"></span>
+                    <span class="step-label" th:text="${step.label}"></span>
+                    <span th:if="${step.detail}" class="step-detail" th:text="${step.detail}"></span>
+                </li>
+            </ol>
+            <th:block th:each="step : ${panel.steps}"><p th:if="${step.state == 'current'}" class="step-desc" th:text="${step.description}"></p></th:block>
+        </div>
+        <noscript><p class="step-desc">끝나면 새로고침해 주세요.</p></noscript>
+    </section>
     <p th:if="${project.lastCheckError}" class="error" th:text="${project.lastCheckError}"></p>
     <p th:if="${project.lastNotifyError}" class="error" th:text="${project.lastNotifyError}"></p>
 
@@ -66,7 +84,7 @@
             </th:block>
             <th:block th:if="${siteScanAllowed and siteScanRunning}">
                 <strong class="mid">진행 중</strong>
-                <span class="sub">1분쯤 뒤에 새로고침합니다.</span>
+                <span class="sub">진행 상황은 위에 보입니다.</span>
             </th:block>
             <th:block th:if="${siteScanAllowed and !siteScanRunning and siteScans.empty}">
                 <strong class="mid">아직 점검 전</strong>
@@ -168,7 +186,7 @@
     <p th:if="${siteScanError}" class="error" th:text="${siteScanError}"></p>
     <div class="panel scan-box">
         <p th:unless="${siteScanAllowed}" class="muted">이 프로젝트의 도메인은 점검 허용 목록에 없어서 점검할 수 없습니다.</p>
-        <p th:if="${siteScanAllowed and siteScanRunning}" class="muted">점검이 진행 중입니다. 1분쯤 뒤에 새로고침해 주세요.</p>
+        <p th:if="${siteScanAllowed and siteScanRunning}" class="muted">점검이 진행 중입니다. 진행 상황은 화면 위쪽에 보입니다.</p>
         <p th:if="${!siteScanRunning and siteScans.empty}" class="muted">아직 사이트 점검을 하지 않았습니다.</p>
         <form th:if="${siteScanAllowed}" class="stack" method="post" th:action="@{/projects/{id}/site-scans(id=${project.id})}">
             <p class="muted">브라우저가 아이디와 비밀번호를 묻는 창(Basic 인증)이 뜨는 사이트라면 넣어 주세요. 이번 점검에만 쓰고 저장하지 않습니다. 비워 두면 인증 없이 둘러봅니다.</p>
@@ -278,5 +296,6 @@
     </section>
 </main>
 </div>
+<script th:if="${progress.running}" th:src="@{/js/progress.js}" defer></script>
 </body>
 </html>
