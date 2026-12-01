@@ -23,6 +23,14 @@ class ProjectManagement(private val projectRepository: ProjectRepository) {
         projectRepository.save(project)
     }
 
+    /** 점검이 돌고 있으면 끝나기를 기다린 뒤 지운다. 딸린 데이터는 DB가 함께 지운다. */
+    @Transactional
+    fun delete(id: Long, confirmName: String) {
+        val project = projectRepository.findForUpdate(id) ?: throw SecwatchException(ErrorCode.NOT_FOUND_PROJECT)
+        if (project.name != confirmName.trim()) throw SecwatchException(ErrorCode.CONFIRM_NAME_MISMATCH)
+        projectRepository.delete(project)
+    }
+
     @Transactional
     fun changeSiteScanPath(id: Long, rawPath: String) {
         val path = SiteScanSettings.path(rawPath)

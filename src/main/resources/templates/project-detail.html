@@ -275,6 +275,15 @@
         <p class="muted">비워 두면 첫 화면(<code th:text="${project.domain}"></code>)부터 둘러봅니다.</p>
         <button class="primary" type="submit">저장</button>
     </form>
+
+    <h2 id="delete">프로젝트 삭제</h2>
+    <p th:if="${deleteError}" class="error" th:text="${deleteError}"></p>
+    <form class="panel stack" method="post" th:action="@{/projects/{id}/delete(id=${project.id})}">
+        <p class="muted">의존성, 취약점 항목과 상태 이력, 사이트 점검 기록이 모두 지워지고 되돌릴 수 없습니다.</p>
+        <label for="confirmName">삭제하려면 프로젝트 이름 <strong th:text="${project.name}"></strong>을 입력하세요</label>
+        <input type="text" id="confirmName" name="confirmName" autocomplete="off" required>
+        <button type="submit">프로젝트 삭제</button>
+    </form>
     </section>
 </main>
 </div>
