@@ -12,7 +12,8 @@ import org.mockito.Mockito.verify
 class CheckRunnerFailureTest {
     private val checkService = mock(CheckService::class.java)
     private val newFindingNotifier = mock(NewFindingNotifier::class.java)
-    private val checkRunner = CheckRunner(checkService, newFindingNotifier)
+    private val vulnerabilityExplanation = mock(VulnerabilityExplanation::class.java)
+    private val checkRunner = CheckRunner(checkService, newFindingNotifier, vulnerabilityExplanation)
 
     @Test
     @DisplayName("점검이 예외를 던져도 못 보낸 알림은 시도한다")
@@ -22,5 +23,16 @@ class CheckRunnerFailureTest {
         checkRunner.run(1L)
 
         verify(newFindingNotifier).notifyPending(1L)
+    }
+
+    @Test
+    @DisplayName("요약을 만들다 예외가 나도 점검 실행은 끝까지 간다")
+    fun explanation_exception_does_not_escape() {
+        willThrow(IllegalStateException("explain broke")).given(vulnerabilityExplanation).explainMissing(1L)
+
+        checkRunner.run(1L)
+
+        verify(newFindingNotifier).notifyPending(1L)
+        verify(vulnerabilityExplanation).explainMissing(1L)
     }
 }

@@ -15,10 +15,14 @@ abstract class FakeExternalApiIntegrationTest : DbIntegrationTest() {
     @Autowired
     lateinit var fakeSiteScanner: FakeSiteScanner
 
+    @Autowired
+    lateinit var fakeExplainer: FakeExplainer
+
     @BeforeEach
     fun resetFakes() {
         fakeVulnerabilitySource.reset()
         fakeNotifier.reset()
         fakeSiteScanner.reset()
+        fakeExplainer.reset()
     }
 }

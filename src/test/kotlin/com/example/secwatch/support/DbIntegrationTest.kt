@@ -35,6 +35,7 @@ abstract class DbIntegrationTest : MySqlIntegrationTest() {
             pool.activeCount == 0 && pool.queue.isEmpty() && pool.taskCount == pool.completedTaskCount
         }
         jdbcTemplate.update("delete from project")
+        jdbcTemplate.update("delete from vulnerability_summary")
     }
 
     /** 다른 트랜잭션이 프로젝트 행을 잠그고 [uncommitted]를 커밋 없이 실행하는 동안 [action]을 두 번째 스레드에서 시작한다. [action]은 기다렸다가 첫 트랜잭션이 커밋된 뒤에 이어진다. */
