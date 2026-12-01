@@ -68,6 +68,23 @@ class GrypeComparerTest {
     }
 
     @Test
+    @DisplayName("Maven 패키지는 우리처럼 그룹과 이름을 붙여 읽는다")
+    fun reads_maven_package_as_group_and_name() {
+        val json = """
+            {"matches":[{"vulnerability":{"id":"GHSA-jfh8-c2jp-5v3q"},"relatedVulnerabilities":[{"id":"CVE-2021-44228"}],
+              "artifact":{"name":"log4j-core","version":"2.14.1","type":"java-archive",
+                "purl":"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}}]}
+        """.trimIndent()
+
+        assertThat(GrypeComparer.fromGrypeJson(json)).containsExactly(
+            set(
+                key("org.apache.logging.log4j:log4j-core", "2.14.1", "GHSA-jfh8-c2jp-5v3q"),
+                key("org.apache.logging.log4j:log4j-core", "2.14.1", "CVE-2021-44228"),
+            ),
+        )
+    }
+
+    @Test
     @DisplayName("matches가 빈 배열이면 발견 0건으로 읽는다")
     fun empty_matches_array_is_zero_findings() {
         assertThat(GrypeComparer.fromGrypeJson("""{"matches":[]}""")).isEmpty()

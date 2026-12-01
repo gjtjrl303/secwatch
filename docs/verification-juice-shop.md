@@ -17,8 +17,8 @@
 2. 같은 폴더를 Grype로 점검했습니다. `grype dir:<경로> -o json > grype.json`
 3. 비교 도구를 실행했습니다. 우리 쪽은 프로젝트를 만들고 잠금 파일을 가져오면 자동으로 점검이 돌고, 끝난 뒤 저장된 발견 항목을 Grype 결과와 비교합니다.
    ```bash
-   VERIFY_LOCKFILE=<경로>/package-lock.json VERIFY_GRYPE_JSON=<경로>/grype.json \
-     ./gradlew cleanTest test --tests '*JuiceShopComparisonTest' -i
+   VERIFY_INPUT=<경로>/package-lock.json VERIFY_GRYPE_JSON=<경로>/grype.json \
+     ./gradlew cleanTest test --tests '*GrypeComparisonTest' -i
    ```
 4. 결과는 `build/verification/comparison.txt`에 저장됩니다. 같은 취약점인지는 번호(GHSA, CVE 등)와 별칭이 하나라도 겹치고 패키지와 버전이 같으면 같은 것으로 봅니다.
 
