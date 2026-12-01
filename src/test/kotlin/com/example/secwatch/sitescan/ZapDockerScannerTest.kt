@@ -257,17 +257,20 @@ class ZapDockerScannerTest {
     }
 
     @Test
-    @DisplayName("점검마다 새 API 키를 만들어 설정 파일로 넘기고, 명령줄에는 쓰지 않고, API를 부를 때마다 붙인다")
+    @DisplayName("점검마다 새 API 키를 만들어 설정 파일로 넘기고, 명령줄에는 쓰지 않고, 그 점검의 API 요청마다 그 키를 붙인다")
     fun a_new_api_key_is_used_for_each_scan() {
         scanner().scan(target("http://localhost:3000"))
         val firstKey = apiKeyOf(Files.readString(configCopy))
+        val firstRequests = api.keys.toList()
         scanner().scan(target("http://localhost:3000"))
         val secondKey = apiKeyOf(Files.readString(configCopy))
+        val secondRequests = api.keys.drop(firstRequests.size)
 
         assertThat(firstKey).isNotBlank().isNotEqualTo(secondKey)
         assertThat(Files.readString(configCopy)).contains("api.addrs.addr.name=.*").contains("api.addrs.addr.regex=true")
         assertThat(Files.readString(calls)).doesNotContain(firstKey).doesNotContain(secondKey)
-        assertThat(api.keys).isNotEmpty().allMatch { key -> key == firstKey || key == secondKey }
+        assertThat(firstRequests).isNotEmpty().allMatch { key -> key == firstKey }
+        assertThat(secondRequests).isNotEmpty().allMatch { key -> key == secondKey }
     }
 
     @Test
@@ -365,8 +368,8 @@ class ZapDockerScannerTest {
         val live = CopyOnWriteArrayList<SiteScanLiveEvent>()
         val home = "http://host.docker.internal:3000/"
         val login = "http://host.docker.internal:3000/login"
-        val csp = alert("Content Security Policy (CSP) Header Not Set", "Medium", home)
-        val cookie = alert("Cookie No HttpOnly Flag", "Low", login)
+        val csp = alert(0, "Content Security Policy (CSP) Header Not Set", "Medium", home)
+        val cookie = alert(1, "Cookie No HttpOnly Flag", "Low", login)
         api.steps = listOf(
             Step(listOf("Job spider started"), urls = listOf(home), alerts = listOf(csp)),
             Step(listOf("Job spider started"), urls = listOf(home), alerts = listOf(csp)),
@@ -374,14 +377,74 @@ class ZapDockerScannerTest {
             Step(ALL_STAGES, finished = true),
         )
 
-        scanner().scan(target("http://localhost:3000"), onLive = { event -> live.add(event) })
+        var finishedBeforeFirstLive: Boolean? = null
+        scanner().scan(target("http://localhost:3000"), onLive = { event ->
+            if (finishedBeforeFirstLive == null) finishedBeforeFirstLive = api.finishedServed
+            live.add(event)
+        })
 
+        assertThat(finishedBeforeFirstLive).isFalse()
         assertThat(live.flatMap { event -> event.newPages }).containsExactly("http://localhost:3000/", "http://localhost:3000/login")
         assertThat(live.flatMap { event -> event.newAlerts }).containsExactly(
             SiteScanLiveAlert("Content Security Policy (CSP) Header Not Set", SiteRisk.MEDIUM, "http://localhost:3000/"),
             SiteScanLiveAlert("Cookie No HttpOnly Flag", SiteRisk.LOW, "http://localhost:3000/login"),
         )
         assertThat(live).allMatch { event -> event.newPages.isNotEmpty() || event.newAlerts.isNotEmpty() }
+    }
+
+    @Test
+    @DisplayName("문제가 한 번에 받는 수보다 많아도 빠짐없이 한 번씩만 알린다")
+    fun many_alerts_are_reported_once_each() {
+        val live = CopyOnWriteArrayList<SiteScanLiveEvent>()
+        val many = (0 until 150).map { id -> alert(id, "Rule $id", "Low", "http://host.docker.internal:3000/$id") }
+        api.steps = listOf(
+            Step(listOf("Job spider started"), alerts = many),
+            Step(listOf("Job spider started")),
+            Step(ALL_STAGES, finished = true),
+        )
+
+        scanner().scan(target("http://localhost:3000"), onLive = { event -> live.add(event) })
+
+        assertThat(live.flatMap { event -> event.newAlerts }.map { alert -> alert.name }).containsExactlyElementsOf((0 until 150).map { id -> "Rule $id" })
+    }
+
+    @Test
+    @DisplayName("목록을 받다가 실패하면 그때 받은 것은 버리고 다음에 다시 받아 한 번씩만 알린다")
+    fun failed_live_read_is_retried_without_losing_or_repeating() {
+        val live = CopyOnWriteArrayList<SiteScanLiveEvent>()
+        val page = "http://host.docker.internal:3000/"
+        val csp = alert(0, "CSP", "Medium", page)
+        api.alertFailures = 1
+        api.steps = listOf(
+            Step(listOf("Job spider started"), urls = listOf(page), alerts = listOf(csp)),
+            Step(listOf("Job spider started")),
+            Step(ALL_STAGES, finished = true),
+        )
+
+        scanner().scan(target("http://localhost:3000"), onLive = { event -> live.add(event) })
+
+        assertThat(live.flatMap { event -> event.newPages }).containsExactly("http://localhost:3000/")
+        assertThat(live.flatMap { event -> event.newAlerts }).containsExactly(SiteScanLiveAlert("CSP", SiteRisk.MEDIUM, "http://localhost:3000/"))
+    }
+
+    @Test
+    @DisplayName("목록을 받지 못해도 점검 결과는 돌려준다")
+    fun live_failure_does_not_fail_the_scan() {
+        api.alertFailures = Int.MAX_VALUE
+
+        val result = scanner().scan(target("http://localhost:3000"))
+
+        assertThat(result).isEqualTo("""{"target":"http://localhost:3000"}""")
+    }
+
+    @Test
+    @DisplayName("목록을 받지 못해도 점검 계획의 실패 이유를 알려준다")
+    fun live_failure_does_not_hide_the_plan_failure() {
+        api.alertFailures = Int.MAX_VALUE
+        api.steps = listOf(Step(emptyList(), finished = true, errors = listOf("Job spider failed to access URL https://no.example.com : no.example.com: Name or service not known")))
+
+        assertThat(messageOf { scanner().scan(target("https://no.example.com")) })
+            .isEqualTo("사이트 주소를 찾지 못했습니다. 도메인이 맞는지 확인해 주세요.")
     }
 
     @Test
@@ -392,7 +455,7 @@ class ZapDockerScannerTest {
             Step(
                 listOf("Job spider started"),
                 urls = listOf("https://dev.example.com/?p=topsecret"),
-                alerts = listOf(alert("Leak user:topsecret", "High", "https://dev.example.com/$basicToken")),
+                alerts = listOf(alert(0, "Leak user:topsecret", "High", "https://dev.example.com/$basicToken")),
             ),
             Step(ALL_STAGES, finished = true),
         )
@@ -444,6 +507,28 @@ class ZapDockerScannerTest {
         assertThat(messageOf { scanner().scan(target("http://localhost:3000", credentials)) })
             .isEqualTo("ZAP 점검이 실패했습니다.")
         assertThat(output.out).contains("Job report failed for").doesNotContain("topsecret").doesNotContain(basicToken)
+    }
+
+    @Test
+    @DisplayName("경고만 있으면 점검은 성공으로 두고, 경고는 인증 정보를 가려 서버 로그에 남긴다")
+    fun warnings_are_logged_and_the_scan_succeeds(output: CapturedOutput) {
+        api.steps = listOf(Step(ALL_STAGES, finished = true, warnings = listOf("Job spider warned for user:topsecret")))
+
+        val result = scanner().scan(target("https://dev.example.com", credentials))
+
+        assertThat(result).isEqualTo("""{"target":"https://dev.example.com"}""")
+        assertThat(output.out).contains("Job spider warned for").doesNotContain("topsecret")
+    }
+
+    @Test
+    @DisplayName("ZAP이 응답 본문을 보내다 멈춰도 제한 시간에 끝내고 컨테이너를 지운다")
+    fun stalled_response_body_times_out() {
+        api.stallProgress = true
+
+        val message = messageOf { scanner(timeout = Duration.ofSeconds(1)).scan(target("http://localhost:3000")) }
+
+        assertThat(message).isEqualTo("점검이 제한 시간 안에 끝나지 않았습니다.")
+        assertThat(Files.readAllLines(calls).last()).startsWith("rm -f secwatch-zap-")
     }
 
     @Test

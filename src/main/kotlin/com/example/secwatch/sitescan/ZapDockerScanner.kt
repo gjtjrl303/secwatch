@@ -62,7 +62,7 @@ class ZapDockerScanner(
             val progress = ZapProgressReader(onProgress)
             containerRequested = true
             startContainer(containerName, workDir, privateDir.resolve("docker.log"), deadline)
-            val api = ZapApi(portOf(containerName, deadline), apiKey)
+            val api = ZapApi(portOf(containerName, deadline), apiKey, deadline)
             awaitReady(api, deadline)
             val live = ZapLiveReader(api, originOf(containerUrl), { text -> restoreHost(masked(text, secrets)) }, onLive)
             runPlan(api, progress, live, secrets, deadline)
@@ -242,28 +242,40 @@ class ZapDockerScanner(
     }
 
     private fun runPlan(api: ZapApi, progress: ZapProgressReader, live: ZapLiveReader, secrets: List<String>, deadline: Long) {
-        val planId = call { api.get("automation/action/runPlan", mapOf("filePath" to "/zap/wrk/$PLAN_FILE")).path("planId").asText() }
+        val planId = call(deadline) { api.get("automation/action/runPlan", mapOf("filePath" to "/zap/wrk/$PLAN_FILE")).path("planId").asText() }
         var nextLive = System.nanoTime()
         while (true) {
-            val status = call { api.get("automation/view/planProgress", mapOf("planId" to planId)) }
+            val status = call(deadline) { api.get("automation/view/planProgress", mapOf("planId" to planId)) }
             progress.read(status.path("info").map { line -> line.asText() })
-            val finished = status.path("finished").asText().isNotBlank()
-            if (finished || System.nanoTime() >= nextLive) {
-                call { live.read() }
-                nextLive = System.nanoTime() + liveInterval.toNanos()
-            }
-            if (finished) {
+            if (status.path("finished").asText().isNotBlank()) {
                 val errors = status.path("error").map { line -> line.asText() }
                 if (errors.isNotEmpty()) throw SiteScanFailedException(failureMessage(errors, secrets))
+                val warnings = status.path("warn").map { line -> line.asText() }
+                if (warnings.isNotEmpty()) log.warn("ZAP 점검에 경고가 있습니다. 경고={}", masked(warnings.joinToString(" | "), secrets))
+                readLive(live)
                 return
+            }
+            if (System.nanoTime() >= nextLive) {
+                readLive(live)
+                nextLive = System.nanoTime() + liveInterval.toNanos()
             }
             pause(deadline)
         }
     }
 
-    private fun <T> call(action: () -> T): T = try {
+    /** 목록은 보여주기만 하는 값이라, 받지 못해도 점검은 이어 간다. */
+    private fun readLive(live: ZapLiveReader) {
+        try {
+            live.read()
+        } catch (e: IOException) {
+            log.debug("ZAP에서 점검 중 목록을 받지 못했습니다.", e)
+        }
+    }
+
+    private fun <T> call(deadline: Long, action: () -> T): T = try {
         action()
     } catch (e: IOException) {
+        if (System.nanoTime() >= deadline) throw SiteScanFailedException(TIMED_OUT)
         throw SiteScanFailedException("ZAP과 연결이 끊겼습니다.", e)
     }
 
