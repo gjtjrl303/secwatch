@@ -4,3 +4,6 @@ build/
 *.iml
 .DS_Store
 out/
+
+# 키를 넣는 로컬 설정. 저장소에 올리지 않는다.
+/config/
