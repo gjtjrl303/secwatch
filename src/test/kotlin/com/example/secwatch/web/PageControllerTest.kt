@@ -348,6 +348,33 @@ class PageControllerTest : FakeExternalApiIntegrationTest() {
     }
 
     @Test
+    @DisplayName("점검 중에 지금 점검을 다시 누르면 새로 시작하지 않고 이미 점검 중이라고 알린다")
+    fun check_now_while_running_says_already_running() {
+        val project = saveProject(webhookUrl = "https://discord.com/api/webhooks/1/abc")
+        dependencyRepository.save(Dependency(project, "npm", "lodash", "4.17.20"))
+        fakeVulnerabilitySource.idsByPackageReference = mapOf(PackageReference("npm", "lodash", "4.17.20") to listOf("GHSA-NOW"))
+        fakeVulnerabilitySource.vulnerabilities = mapOf("GHSA-NOW" to osvVulnerability("GHSA-NOW"))
+        val sending = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        fakeNotifier.onSend = {
+            sending.countDown()
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        try {
+            mockMvc.perform(post("/projects/${project.id}/checks"))
+            assertThat(sending.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+
+            val again = mockMvc.perform(post("/projects/${project.id}/checks")).andReturn()
+            mockMvc.perform(get(again.response.redirectedUrl!!).flashAttrs(again.flashMap))
+                .andExpect(content().string(containsString("이미 점검 중입니다")))
+        } finally {
+            release.countDown()
+        }
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until { count("vulnerability_summary") == 1 }
+        assertThat(fakeNotifier.sent).hasSize(1)
+    }
+
+    @Test
     @DisplayName("없는 프로젝트는 점검하지 않고 찾을 수 없다고 알린다")
     fun check_now_for_unknown_project_is_not_found() {
         mockMvc.perform(post("/projects/999999/checks"))
