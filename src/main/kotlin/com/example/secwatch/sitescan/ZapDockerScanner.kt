@@ -23,39 +23,68 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import org.springframework.web.util.HtmlUtils
 
-/** Docker로 ZAP을 띄워 사이트를 둘러보고 응답만 살펴본다. 공격 요청을 보내지 않고 POST 폼도 제출하지 않는다. */
+/** Docker로 ZAP을 켜 두고 API로 점검 계획을 실행한다. 공격 요청을 보내지 않고 POST 폼도 제출하지 않는다. */
 @Component
 class ZapDockerScanner(
     @Value("\${secwatch.site-scan.docker-command:docker}") private val dockerCommand: String,
     @Value("\${secwatch.site-scan.zap-image:ghcr.io/zaproxy/zaproxy:stable}") private val zapImage: String,
     @Value("\${secwatch.site-scan.spider-minutes:1}") private val spiderMinutes: Int,
     @Value("\${secwatch.site-scan.timeout:5m}") private val timeout: Duration,
+    @Value("\${secwatch.site-scan.poll-interval:1s}") private val pollInterval: Duration = Duration.ofSeconds(1),
+    @Value("\${secwatch.site-scan.live-interval:3s}") private val liveInterval: Duration = Duration.ofSeconds(3),
 ) : SiteScanner {
     private val log = LoggerFactory.getLogger(ZapDockerScanner::class.java)
 
-    override fun scan(target: SiteScanTarget, onProgress: (SiteScanProgressEvent) -> Unit): String {
+    override fun scan(
+        target: SiteScanTarget,
+        onProgress: (SiteScanProgressEvent) -> Unit,
+        onLive: (SiteScanLiveEvent) -> Unit,
+    ): String {
+        val deadline = System.nanoTime() + timeout.toNanos()
         val targetUrl = target.url
         val localHost = localHostOf(targetUrl)
         // 컨테이너 안에서 localhost는 컨테이너 자신이라서, 이 컴퓨터를 가리키는 이름으로 바꿔 넘긴다
         val containerUrl = if (localHost == null) targetUrl else targetUrl.replaceFirst("://$localHost", "://$HOST_FROM_CONTAINER")
+        val secrets = secretsOf(target.credentials)
+        fun restoreHost(text: String) = if (localHost == null) text else text.replace(CONTAINER_HOST_IN_URL) { match -> match.groupValues[1] + localHost }
         val containerName = "secwatch-zap-" + UUID.randomUUID().toString().take(8)
         // 바깥 폴더는 이 계정만 들어올 수 있다. 그 안의 폴더만 컨테이너의 다른 사용자가 쓸 수 있게 연다.
         val privateDir = Files.createTempDirectory("secwatch-zap")
+        var containerRequested = false
+        var interrupted = false
         try {
             val workDir = Files.createDirectory(privateDir.resolve("wrk"))
             Files.setPosixFilePermissions(workDir, PosixFilePermissions.fromString("rwxrwxrwx"))
             Files.writeString(workDir.resolve(PLAN_FILE), plan(containerUrl, target.credentials))
-            run(command(containerName, workDir), containerName, privateDir.resolve("zap.log"), secretsOf(target.credentials), onProgress)
+            val apiKey = UUID.randomUUID().toString()
+            Files.writeString(workDir.resolve(CONFIG_FILE), config(apiKey))
+
+            val progress = ZapProgressReader(onProgress)
+            containerRequested = true
+            startContainer(containerName, workDir, privateDir.resolve("docker.log"), deadline)
+            val api = ZapApi(portOf(containerName, deadline), apiKey)
+            awaitReady(api, deadline)
+            val live = ZapLiveReader(api, originOf(containerUrl), { text -> restoreHost(masked(text, secrets)) }, onLive)
+            runPlan(api, progress, live, secrets, deadline)
 
             val report = workDir.resolve(REPORT_FILE)
             if (!Files.isRegularFile(report)) throw SiteScanFailedException("ZAP이 결과 파일을 만들지 않았습니다.")
             val rawJson = Files.readString(report)
-            val masked = target.credentials?.let { credentials -> maskCredentials(rawJson, credentials) } ?: rawJson
-            return if (localHost == null) masked else masked.replace(CONTAINER_HOST_IN_URL) { match -> match.groupValues[1] + localHost }
+            val maskedJson = target.credentials?.let { credentials -> maskCredentials(rawJson, credentials) } ?: rawJson
+            return restoreHost(maskedJson)
+        } catch (e: InterruptedException) {
+            interrupted = true
+            throw SiteScanFailedException("점검이 중단됐습니다.")
         } finally {
+            if (containerRequested) removeContainer(containerName)
             deleteWithoutFollowingLinks(privateDir)
+            // 컨테이너를 지운 뒤에 중단 표시를 되돌린다. 먼저 되돌리면 지우는 명령을 기다리지 못한다.
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
+
+    /** API 키는 명령줄에 나오지 않게 설정 파일로 넘긴다. 요청은 Docker 네트워크를 거쳐 들어와서 보내는 주소는 묻지 않는다. */
+    private fun config(apiKey: String) = "api.key=$apiKey\napi.addrs.addr.name=.*\napi.addrs.addr.regex=true\n"
 
     /**
      * ZAP의 기본 점검 스크립트(zap-baseline.py)와 같은 순서와 같은 규칙이지만 두 가지가 다르다.
@@ -71,7 +100,6 @@ class ZapDockerScanner(
             |    - ${quoted(origin)}
             |  parameters:
             |    failOnError: true
-            |    progressToStdout: true
             |jobs:
             |${credentials?.let { basicAuthJob(origin, it) }.orEmpty()}- type: passiveScan-config
             |  parameters:
@@ -154,75 +182,112 @@ class ZapDockerScanner(
 
     private fun quoted(value: String) = "'" + value.replace("'", "''") + "'"
 
-    private fun command(containerName: String, workDir: Path) = listOf(
-        dockerCommand, "run", "--rm", "--name", containerName,
-        "--add-host=$HOST_FROM_CONTAINER:host-gateway",
-        "-v", "$workDir:/zap/wrk:rw",
-        zapImage, "zap.sh", "-cmd", "-addoninstall", BETA_PASSIVE_RULES, "-autorun", "/zap/wrk/$PLAN_FILE",
-    )
+    /** API 포트는 이 컴퓨터 안에서만 연다. 바깥 포트 번호는 Docker가 비어 있는 것으로 고른다. */
+    private fun startContainer(containerName: String, workDir: Path, logFile: Path, deadline: Long) {
+        val command = listOf(
+            dockerCommand, "run", "-d", "--rm", "--name", containerName,
+            "--add-host=$HOST_FROM_CONTAINER:host-gateway",
+            "-p", "127.0.0.1::$ZAP_PORT",
+            "-v", "$workDir:/zap/wrk:rw",
+            zapImage, "zap.sh", "-daemon", "-host", "0.0.0.0", "-port", "$ZAP_PORT",
+            "-addoninstall", BETA_PASSIVE_RULES, "-configfile", "/zap/wrk/$CONFIG_FILE",
+        )
+        val exitCode = runDocker(command, logFile, deadline)
+        if (exitCode == 0) return
+        val output = readLines(logFile)
+        if (output.any { line -> DOCKER_DOWN in line }) throw SiteScanFailedException("Docker가 켜져 있지 않습니다. Docker를 켠 뒤 다시 점검해 주세요.")
+        log.warn("ZAP 컨테이너를 띄우지 못했습니다. 종료 코드={}, 출력={}", exitCode, output.takeLast(5).joinToString(" | "))
+        throw SiteScanFailedException("ZAP을 띄우지 못했습니다(종료 코드 $exitCode).")
+    }
 
-    private fun run(
-        command: List<String>,
-        containerName: String,
-        logFile: Path,
-        secrets: List<String>,
-        onProgress: (SiteScanProgressEvent) -> Unit,
-    ) {
+    private fun portOf(containerName: String, deadline: Long): Int {
+        val logFile = Files.createTempFile("secwatch-zap-port", ".txt")
+        try {
+            val exitCode = runDocker(listOf(dockerCommand, "port", containerName, "$ZAP_PORT"), logFile, deadline)
+            val port = readLines(logFile).firstNotNullOfOrNull { line -> LOOPBACK_PORT.find(line)?.groupValues?.get(1)?.toInt() }
+            if (exitCode != 0 || port == null) throw SiteScanFailedException("ZAP을 띄우지 못했습니다(포트를 찾지 못함).")
+            return port
+        } finally {
+            Files.deleteIfExists(logFile)
+        }
+    }
+
+    /** 끝나면 종료 코드를 돌려준다. 제한 시간을 넘기면 명령을 끝내고 실패로 알린다. */
+    private fun runDocker(command: List<String>, logFile: Path, deadline: Long): Int {
         val process = try {
             ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logFile.toFile()).start()
         } catch (e: IOException) {
             throw SiteScanFailedException("Docker를 실행하지 못했습니다.", e)
         }
-        val progress = ZapProgressReader(logFile, onProgress)
-        var interrupted = false
-        val finished = try {
-            waitWhileReading(process, progress)
-        } catch (e: InterruptedException) {
-            interrupted = true
-            false
+        try {
+            if (!process.waitFor(maxOf(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
+                throw SiteScanFailedException(TIMED_OUT)
+            }
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
         }
-        if (!finished) {
-            process.destroyForcibly()
-            removeContainer(containerName)
-        }
-        if (interrupted) {
-            // 컨테이너를 지운 뒤에 중단 표시를 되돌린다. 먼저 되돌리면 지우는 명령을 기다리지 못한다.
-            Thread.currentThread().interrupt()
-            throw SiteScanFailedException("점검이 중단됐습니다.")
-        }
-        if (!finished) throw SiteScanFailedException("점검이 제한 시간 안에 끝나지 않았습니다.")
-        if (process.exitValue() != 0) throw SiteScanFailedException(failureMessage(logFile, process.exitValue(), secrets))
+        return process.exitValue()
     }
 
-    /** 끝나기를 기다리면서 ZAP이 로그에 찍는 단계 줄을 읽어 알린다. */
-    private fun waitWhileReading(process: Process, progress: ZapProgressReader): Boolean {
-        val deadline = System.nanoTime() + timeout.toNanos()
+    /** ZAP은 켜지는 데 20초쯤 걸린다. 그동안은 연결이 거절되거나 빈 응답이 온다. */
+    private fun awaitReady(api: ZapApi, deadline: Long) {
         while (true) {
-            val left = deadline - System.nanoTime()
-            if (left <= 0) return false
-            val finished = process.waitFor(minOf(left, POLL_INTERVAL.toNanos()), TimeUnit.NANOSECONDS)
-            progress.read(complete = finished)
-            if (finished) return true
+            try {
+                api.get("core/view/version")
+                return
+            } catch (e: IOException) {
+                pause(deadline)
+            }
         }
     }
 
-    /** 로그를 지우기 전에 실패 이유를 읽는다. 아는 원인은 고칠 방법이 보이는 문구로 바꾸고, 모르는 원인은 서버 로그에만 남긴다. */
-    private fun failureMessage(logFile: Path, exitCode: Int, secrets: List<String>): String {
-        val lines = try {
-            Files.readAllLines(logFile)
-        } catch (e: IOException) {
-            emptyList()
+    private fun runPlan(api: ZapApi, progress: ZapProgressReader, live: ZapLiveReader, secrets: List<String>, deadline: Long) {
+        val planId = call { api.get("automation/action/runPlan", mapOf("filePath" to "/zap/wrk/$PLAN_FILE")).path("planId").asText() }
+        var nextLive = System.nanoTime()
+        while (true) {
+            val status = call { api.get("automation/view/planProgress", mapOf("planId" to planId)) }
+            progress.read(status.path("info").map { line -> line.asText() })
+            val finished = status.path("finished").asText().isNotBlank()
+            if (finished || System.nanoTime() >= nextLive) {
+                call { live.read() }
+                nextLive = System.nanoTime() + liveInterval.toNanos()
+            }
+            if (finished) {
+                val errors = status.path("error").map { line -> line.asText() }
+                if (errors.isNotEmpty()) throw SiteScanFailedException(failureMessage(errors, secrets))
+                return
+            }
+            pause(deadline)
         }
-        if (lines.any { line -> DOCKER_DOWN in line }) return "Docker가 켜져 있지 않습니다. Docker를 켠 뒤 다시 점검해 주세요."
-        val failures = lines.dropWhile { line -> line.trim() != PLAN_FAILURES }.drop(1)
-            .takeWhile { line -> line.startsWith("\t") }.map { line -> line.trim() }
+    }
+
+    private fun <T> call(action: () -> T): T = try {
+        action()
+    } catch (e: IOException) {
+        throw SiteScanFailedException("ZAP과 연결이 끊겼습니다.", e)
+    }
+
+    private fun pause(deadline: Long) {
+        val left = deadline - System.nanoTime()
+        if (left <= 0) throw SiteScanFailedException(TIMED_OUT)
+        TimeUnit.NANOSECONDS.sleep(minOf(left, pollInterval.toNanos()))
+    }
+
+    private fun readLines(file: Path): List<String> = try {
+        Files.readAllLines(file)
+    } catch (e: IOException) {
+        emptyList()
+    }
+
+    /** 아는 원인은 고칠 방법이 보이는 문구로 바꾸고, 모르는 원인은 서버 로그에만 남긴다. */
+    private fun failureMessage(failures: List<String>, secrets: List<String>): String {
         val accessFailure = failures.firstOrNull { line -> ACCESS_FAILED in line }
         if (accessFailure != null) {
             return if (UNKNOWN_HOST.any { marker -> marker in accessFailure }) "사이트 주소를 찾지 못했습니다. 도메인이 맞는지 확인해 주세요."
             else "사이트에 접속하지 못했습니다. 사이트가 켜져 있는지 확인해 주세요."
         }
-        if (failures.isNotEmpty()) log.warn("ZAP 점검이 실패했습니다. 종료 코드={}, 실패={}", exitCode, masked(failures.joinToString(" | "), secrets))
-        return "ZAP 실행에 실패했습니다(종료 코드 $exitCode)."
+        log.warn("ZAP 점검이 실패했습니다. 실패={}", masked(failures.joinToString(" | "), secrets))
+        return "ZAP 점검이 실패했습니다."
     }
 
     private fun removeContainer(containerName: String) {
@@ -267,11 +332,13 @@ class ZapDockerScanner(
     private companion object {
         const val HOST_FROM_CONTAINER = "host.docker.internal"
         const val PLAN_FILE = "plan.yaml"
+        const val CONFIG_FILE = "zap.conf"
+        const val ZAP_PORT = 8080
+        const val TIMED_OUT = "점검이 제한 시간 안에 끝나지 않았습니다."
+        val LOOPBACK_PORT = Regex("""^127\.0\.0\.1:(\d+)$""")
         const val REPORT_FILE = "report.json"
         const val CLEANUP_SECONDS = 10L
         const val MASK = "******"
-        val POLL_INTERVAL: Duration = Duration.ofMillis(500)
-        const val PLAN_FAILURES = "Automation plan failures:"
         const val ACCESS_FAILED = "failed to access URL"
         const val DOCKER_DOWN = "Cannot connect to the Docker daemon"
         val UNKNOWN_HOST = listOf("Name or service not known", "UnknownHost", "No address associated with hostname")

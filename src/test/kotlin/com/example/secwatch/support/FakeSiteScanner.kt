@@ -1,5 +1,6 @@
 package com.example.secwatch.support
 
+import com.example.secwatch.sitescan.SiteScanLiveEvent
 import com.example.secwatch.sitescan.SiteScanProgressEvent
 import com.example.secwatch.sitescan.SiteScanTarget
 import com.example.secwatch.sitescan.SiteScanner
@@ -11,6 +12,7 @@ class FakeSiteScanner : SiteScanner {
     var failure: RuntimeException? = null
     var onScan: (() -> Unit)? = null
     var events: List<SiteScanProgressEvent> = emptyList()
+    var liveEvents: List<SiteScanLiveEvent> = emptyList()
 
     fun reset() {
         scanned.clear()
@@ -18,11 +20,17 @@ class FakeSiteScanner : SiteScanner {
         failure = null
         onScan = null
         events = emptyList()
+        liveEvents = emptyList()
     }
 
-    override fun scan(target: SiteScanTarget, onProgress: (SiteScanProgressEvent) -> Unit): String {
+    override fun scan(
+        target: SiteScanTarget,
+        onProgress: (SiteScanProgressEvent) -> Unit,
+        onLive: (SiteScanLiveEvent) -> Unit,
+    ): String {
         scanned.add(target)
         events.forEach(onProgress)
+        liveEvents.forEach(onLive)
         onScan?.invoke()
         failure?.let { throw it }
         return result

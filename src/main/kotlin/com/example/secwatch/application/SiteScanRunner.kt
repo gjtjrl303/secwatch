@@ -47,7 +47,11 @@ class SiteScanRunner(
 
     private fun run(projectId: Long, scanId: Long, target: SiteScanTarget) {
         try {
-            val rawJson = siteScanner.scan(target) { event -> siteScanProgress.update(projectId, event) }
+            val rawJson = siteScanner.scan(
+                target,
+                onProgress = { event -> siteScanProgress.update(projectId, event) },
+                onLive = { event -> siteScanProgress.record(projectId, event) },
+            )
             siteScanRecorder.succeed(scanId, rawJson, zapReportParser.parse(rawJson))
         } catch (e: SiteScanFailedException) {
             siteScanRecorder.fail(scanId, e.message ?: UNEXPECTED)
