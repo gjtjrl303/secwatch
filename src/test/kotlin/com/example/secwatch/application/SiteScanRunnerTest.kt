@@ -5,6 +5,8 @@ import com.example.secwatch.common.SecwatchException
 import com.example.secwatch.project.ProjectManagement
 import com.example.secwatch.project.SiteCredentials
 import com.example.secwatch.sitescan.SiteScanFailedException
+import com.example.secwatch.sitescan.SiteScanProgressEvent
+import com.example.secwatch.sitescan.SiteScanStage
 import com.example.secwatch.support.FakeExternalApiIntegrationTest
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -21,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired
 class SiteScanRunnerTest : FakeExternalApiIntegrationTest() {
     @Autowired lateinit var runner: SiteScanRunner
     @Autowired lateinit var projectManagement: ProjectManagement
+    @Autowired lateinit var siteScanProgress: SiteScanProgress
 
     private var projectId = 0L
     private var outsideProjectId = 0L
@@ -57,6 +60,24 @@ class SiteScanRunnerTest : FakeExternalApiIntegrationTest() {
         assertThat(fakeSiteScanner.scanned.single().credentials).isNull()
         val refs = jdbcTemplate.queryForList("select alert_ref from site_finding where project_id = ? order by alert_ref", String::class.java, projectId)
         assertThat(refs).containsExactly("10038-1", "10095", "10109", "10110")
+    }
+
+    @Test
+    @DisplayName("점검하는 동안 지금 단계와 찾은 페이지 수를 알 수 있고, 끝나면 지운다")
+    fun progress_is_visible_while_scanning() {
+        fakeSiteScanner.events = listOf(
+            SiteScanProgressEvent(SiteScanStage.CRAWLING, null),
+            SiteScanProgressEvent(SiteScanStage.CRAWLING, 12),
+            SiteScanProgressEvent(SiteScanStage.INSPECTING, null),
+        )
+        var seen: SiteScanProgressSnapshot? = null
+        fakeSiteScanner.onScan = { seen = siteScanProgress.current(projectId) }
+
+        awaitFinished(runner.request(projectId))
+
+        assertThat(seen?.stage).isEqualTo(SiteScanStage.INSPECTING)
+        assertThat(seen?.pagesFound).isEqualTo(12)
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until { siteScanProgress.current(projectId) == null }
     }
 
     @Test

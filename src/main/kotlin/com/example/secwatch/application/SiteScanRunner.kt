@@ -23,6 +23,7 @@ class SiteScanRunner(
     private val siteScanRecorder: SiteScanRecorder,
     private val siteScanner: SiteScanner,
     private val zapReportParser: ZapReportParser,
+    private val siteScanProgress: SiteScanProgress,
     @Qualifier("siteScanExecutor") private val siteScanExecutor: Executor,
 ) {
     private val log = LoggerFactory.getLogger(SiteScanRunner::class.java)
@@ -36,7 +37,7 @@ class SiteScanRunner(
         val target = SiteScanTarget(siteScanTargets.urlFor(project.domain, project.siteScanPath), credentials)
         val scanId = siteScanRecorder.start(projectId).id!!
         try {
-            siteScanExecutor.execute { run(scanId, target) }
+            siteScanExecutor.execute { run(projectId, scanId, target) }
         } catch (e: TaskRejectedException) {
             siteScanRecorder.fail(scanId, "점검을 시작하지 못했습니다.")
             throw SecwatchException(ErrorCode.SCAN_IN_PROGRESS)
@@ -44,15 +45,17 @@ class SiteScanRunner(
         return scanId
     }
 
-    private fun run(scanId: Long, target: SiteScanTarget) {
+    private fun run(projectId: Long, scanId: Long, target: SiteScanTarget) {
         try {
-            val rawJson = siteScanner.scan(target)
+            val rawJson = siteScanner.scan(target) { event -> siteScanProgress.update(projectId, event) }
             siteScanRecorder.succeed(scanId, rawJson, zapReportParser.parse(rawJson))
         } catch (e: SiteScanFailedException) {
             siteScanRecorder.fail(scanId, e.message ?: UNEXPECTED)
         } catch (e: Exception) {
             log.error("사이트 점검 중 오류가 발생했습니다. scanId={}", scanId, e)
             siteScanRecorder.fail(scanId, UNEXPECTED)
+        } finally {
+            siteScanProgress.clear(projectId)
         }
     }
 
