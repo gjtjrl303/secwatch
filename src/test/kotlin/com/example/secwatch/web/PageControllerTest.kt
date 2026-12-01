@@ -1,5 +1,6 @@
 package com.example.secwatch.web
 
+import com.example.secwatch.common.ErrorCode
 import com.example.secwatch.common.PackageReference
 import com.example.secwatch.common.Severity
 import com.example.secwatch.dependency.Dependency
@@ -28,6 +29,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.view
@@ -432,5 +434,30 @@ class PageControllerTest : FakeExternalApiIntegrationTest() {
             .andExpect(status().isNotFound)
             .andExpect(view().name("error"))
             .andExpect(content().string(containsString("프로젝트를 찾을 수 없습니다.")))
+    }
+
+    @Test
+    @DisplayName("프로젝트 이름을 입력해 삭제하면 목록 화면으로 이동하고 프로젝트가 사라진다")
+    fun delete_redirects_to_list() {
+        val project = saveProject()
+
+        mockMvc.perform(post("/projects/${project.id}/delete").param("confirmName", "모꼬지"))
+            .andExpect(status().is3xxRedirection)
+            .andExpect(redirectedUrl("/"))
+
+        assertThat(projectRepository.existsById(project.id!!)).isFalse()
+    }
+
+    @Test
+    @DisplayName("삭제할 때 이름이 다르면 설정 탭에 오류를 보여주고 지우지 않는다")
+    fun delete_with_wrong_name_shows_error() {
+        val project = saveProject()
+
+        mockMvc.perform(post("/projects/${project.id}/delete").param("confirmName", "다른이름"))
+            .andExpect(status().isOk)
+            .andExpect(view().name("project-detail"))
+            .andExpect(content().string(containsString(ErrorCode.CONFIRM_NAME_MISMATCH.message)))
+
+        assertThat(projectRepository.existsById(project.id!!)).isTrue()
     }
 }

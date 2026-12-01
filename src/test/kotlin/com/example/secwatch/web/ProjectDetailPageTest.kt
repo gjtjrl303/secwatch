@@ -167,6 +167,7 @@ class ProjectDetailPageTest : FakeExternalApiIntegrationTest() {
         page("/projects/${project.id}?tab=settings")
             .andExpect(content().string(containsString("action=\"/projects/${project.id}/dependencies\"")))
             .andExpect(content().string(containsString("action=\"/projects/${project.id}/notification\"")))
+            .andExpect(content().string(containsString("action=\"/projects/${project.id}/delete\"")))
             .andExpect(content().string(not(containsString("GHSA-LIB-ONE"))))
     }
 
