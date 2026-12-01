@@ -113,4 +113,30 @@ class ProjectManagementTest : MySqlIntegrationTest() {
 
         assertThat(projectManagement.get(projectId).webhookUrl).isEqualTo(longest)
     }
+
+    @Test
+    @DisplayName("이름을 정확히 입력하면 프로젝트와 딸린 의존성을 함께 지운다")
+    fun deletes_project_with_its_dependencies() {
+        jdbcTemplate.update("insert into dependency(project_id, ecosystem, name, version) values (?, 'npm', 'lodash', '4.17.20')", projectId)
+
+        projectManagement.delete(projectId, " t ")
+
+        assertThat(jdbcTemplate.queryForObject("select count(*) from project", Int::class.java)).isZero()
+        assertThat(jdbcTemplate.queryForObject("select count(*) from dependency", Int::class.java)).isZero()
+    }
+
+    @Test
+    @DisplayName("이름이 다르면 지우지 않고 확인 이름 오류가 난다")
+    fun rejects_delete_with_wrong_name() {
+        assertThatThrownBy { projectManagement.delete(projectId, "other") }
+            .isInstanceOfSatisfying(SecwatchException::class.java) { assertThat(it.errorCode).isEqualTo(ErrorCode.CONFIRM_NAME_MISMATCH) }
+        assertThat(jdbcTemplate.queryForObject("select count(*) from project", Int::class.java)).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("없는 프로젝트를 지우면 프로젝트를 찾을 수 없다는 오류가 난다")
+    fun delete_missing_project_fails() {
+        assertThatThrownBy { projectManagement.delete(projectId + 999, "t") }
+            .isInstanceOfSatisfying(SecwatchException::class.java) { assertThat(it.errorCode).isEqualTo(ErrorCode.NOT_FOUND_PROJECT) }
+    }
 }

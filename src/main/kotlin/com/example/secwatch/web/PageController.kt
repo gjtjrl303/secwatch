@@ -176,6 +176,15 @@ class PageController(
         renderDetail(id, model, null, null, null, ALL, tab = TAB_SETTINGS, siteAccessError = e.message)
     }
 
+    @PostMapping("/projects/{id}/delete")
+    fun delete(@PathVariable id: Long, @RequestParam(defaultValue = "") confirmName: String, model: Model): String = try {
+        projectManagement.delete(id, confirmName)
+        "redirect:/"
+    } catch (e: SecwatchException) {
+        if (e.errorCode != ErrorCode.CONFIRM_NAME_MISMATCH) throw e
+        renderDetail(id, model, null, null, null, ALL, tab = TAB_SETTINGS, deleteError = e.message)
+    }
+
     @PostMapping("/projects/{id}/findings/{findingId}/status")
     fun changeStatus(
         @PathVariable id: Long,
@@ -226,10 +235,12 @@ class PageController(
         siteScanError: String? = null,
         tab: String = TAB_LIBRARIES,
         siteAccessError: String? = null,
+        deleteError: String? = null,
     ): String {
         val project = projectManagement.get(id)
         model.addAttribute("tab", tab)
         model.addAttribute("siteAccessError", siteAccessError)
+        model.addAttribute("deleteError", deleteError)
         addSiteScan(model, id, project.domain, siteScanError)
         val findings = findingService.list(id, null, null)
         val explanations = findingService.explanations(findings.map { finding -> finding.primaryVulnerabilityId })
