@@ -24,9 +24,13 @@
         </div>
         <div class="actions">
             <a class="button" th:href="@{/}">목록으로</a>
+            <form method="post" th:action="@{/projects/{id}/checks(id=${project.id})}">
+                <button type="submit">지금 점검</button>
+            </form>
             <a class="button primary" th:href="@{/projects/{id}(id=${project.id},tab='settings')}">파일 다시 올리기</a>
         </div>
     </header>
+    <p th:if="${checkMessage}" class="notice" role="status" th:text="${checkMessage}"></p>
     <p th:if="${project.lastCheckError}" class="error" th:text="${project.lastCheckError}"></p>
     <p th:if="${project.lastNotifyError}" class="error" th:text="${project.lastNotifyError}"></p>
 

@@ -1,5 +1,6 @@
 package com.example.secwatch.web
 
+import com.example.secwatch.common.PackageReference
 import com.example.secwatch.common.Severity
 import com.example.secwatch.dependency.Dependency
 import com.example.secwatch.dependency.DependencyRepository
@@ -10,8 +11,11 @@ import com.example.secwatch.finding.VulnerabilityType
 import com.example.secwatch.project.Project
 import com.example.secwatch.project.ProjectRepository
 import com.example.secwatch.support.FakeExternalApiIntegrationTest
+import com.example.secwatch.support.osvVulnerability
+import java.time.Duration
 import java.time.LocalDateTime
 import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.not
 import org.junit.jupiter.api.DisplayName
@@ -312,6 +316,42 @@ class PageControllerTest : FakeExternalApiIntegrationTest() {
         assertThat(html).contains(VulnerabilityType.DENIAL_OF_SERVICE.description)
         assertThat(html).doesNotContain(VulnerabilityType.UNKNOWN.description)
         assertThat(html).contains("summary of GHSA-NOTYPE", "https://osv.dev/vulnerability/GHSA-NOTYPE")
+    }
+
+    @Test
+    @DisplayName("상세 화면에 지금 점검 버튼이 있다")
+    fun detail_has_check_now_button() {
+        val project = saveProject()
+
+        mockMvc.perform(get("/projects/${project.id}"))
+            .andExpect(content().string(containsString("/projects/${project.id}/checks")))
+            .andExpect(content().string(containsString("지금 점검")))
+    }
+
+    @Test
+    @DisplayName("지금 점검을 누르면 점검과 쉬운 요약이 뒤에서 돌고, 시작했다는 안내와 함께 상세 화면으로 돌아간다")
+    fun check_now_runs_check_and_explanation_in_background() {
+        val project = saveProject()
+        dependencyRepository.save(Dependency(project, "npm", "lodash", "4.17.20"))
+        fakeVulnerabilitySource.idsByPackageReference = mapOf(PackageReference("npm", "lodash", "4.17.20") to listOf("GHSA-NOW"))
+        fakeVulnerabilitySource.vulnerabilities = mapOf("GHSA-NOW" to osvVulnerability("GHSA-NOW"))
+
+        val redirect = mockMvc.perform(post("/projects/${project.id}/checks"))
+            .andExpect(status().is3xxRedirection)
+            .andExpect(redirectedUrlPattern("/projects/${project.id}*"))
+            .andReturn()
+        mockMvc.perform(get(redirect.response.redirectedUrl!!).flashAttrs(redirect.flashMap))
+            .andExpect(content().string(containsString("점검을 시작했습니다")))
+
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until { count("vulnerability_summary") == 1 }
+        assertThat(count("finding")).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("없는 프로젝트는 점검하지 않고 찾을 수 없다고 알린다")
+    fun check_now_for_unknown_project_is_not_found() {
+        mockMvc.perform(post("/projects/999999/checks"))
+            .andExpect(status().isNotFound)
     }
 
     @Test

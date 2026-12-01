@@ -1,5 +1,6 @@
 package com.example.secwatch.web
 
+import com.example.secwatch.application.CheckTrigger
 import com.example.secwatch.application.ProjectSetup
 import com.example.secwatch.application.SiteScanRunner
 import com.example.secwatch.common.ErrorCode
@@ -27,6 +28,7 @@ import org.springframework.ui.Model
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.servlet.mvc.support.RedirectAttributes
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.util.UriComponentsBuilder
@@ -96,6 +98,7 @@ class PageController(
     private val siteScanRunner: SiteScanRunner,
     private val siteScanRecorder: SiteScanRecorder,
     private val siteScanTargets: SiteScanTargets,
+    private val checkTrigger: CheckTrigger,
 ) {
     @GetMapping("/")
     fun dashboard(model: Model): String {
@@ -146,6 +149,14 @@ class PageController(
         "redirect:/projects/$id"
     } catch (e: SecwatchException) {
         renderDetail(id, model, e.message, null, null, ALL, tab = TAB_SETTINGS)
+    }
+
+    @PostMapping("/projects/{id}/checks")
+    fun checkNow(@PathVariable id: Long, redirectAttributes: RedirectAttributes): String {
+        projectManagement.get(id)
+        val message = if (checkTrigger.requestNow(id)) CHECK_STARTED else CHECK_BUSY
+        redirectAttributes.addFlashAttribute("checkMessage", message)
+        return "redirect:/projects/$id"
     }
 
     /** 실패해서 다시 그릴 때 입력한 웹훅 주소는 되돌려 담지 않는다. */
@@ -359,6 +370,8 @@ class PageController(
     }
 
     private companion object {
+        const val CHECK_STARTED = "점검을 시작했습니다. 1~2분 뒤 새로고침하면 결과와 쉬운 요약이 보입니다."
+        const val CHECK_BUSY = "점검 요청이 많아 지금은 시작하지 못했습니다. 잠시 뒤 다시 눌러 주세요."
         const val ALL = "all"
         const val OPEN = "open"
         const val BYTE_ORDER_MARK = "\uFEFF"
