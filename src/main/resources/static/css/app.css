@@ -181,3 +181,30 @@ form.stack button { margin-top: 20px; }
 @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
 }
+
+/* 점검 진행 상황 */
+.progress { display: grid; gap: 12px; margin: 12px 0 24px; }
+.progress-panel { padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); }
+.progress-head { display: flex; gap: 6px 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 16px; }
+.progress-head strong { font-size: 15px; font-weight: 650; }
+.progress-note { color: var(--muted); font-size: 13px; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.step { position: relative; min-width: 0; padding-top: 24px; color: var(--muted); font-size: 13px; }
+.step::before { content: ""; position: absolute; top: 6px; left: 20px; right: -6px; height: 2px; border-radius: 2px; background: var(--line); }
+.step:last-child::before { display: none; }
+.step.is-done::before { background: var(--accent); }
+.step .dot { position: absolute; top: 0; left: 0; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel-2); }
+.step.is-done .dot { border-color: var(--accent); background: var(--accent); }
+.step.is-current .dot { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); animation: step-pulse 1.6s ease-in-out infinite; }
+.step.is-done, .step.is-current { color: var(--text); }
+.step.is-current .step-label { font-weight: 650; }
+.step-label { display: block; overflow-wrap: anywhere; }
+.step-detail { display: block; margin-top: 2px; font-family: var(--font-num); font-size: 12px; color: var(--accent); }
+.step-desc { margin: 14px 0 0; color: var(--muted); font-size: 13px; }
+@keyframes step-pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 8%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .step.is-current .dot { animation: none; } }
+@media (max-width: 520px) {
+    .steps { grid-auto-flow: row; gap: 12px; }
+    .step { padding: 0 0 0 26px; }
+    .step::before { display: none; }
+}

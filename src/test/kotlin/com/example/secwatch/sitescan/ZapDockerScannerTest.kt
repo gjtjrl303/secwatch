@@ -284,6 +284,35 @@ class ZapDockerScannerTest {
         assertThat(messageOf { scanner("$writeReport; exit 1").scan(target("http://localhost:3000")) }).isEqualTo("ZAP 실행에 실패했습니다(종료 코드 1).")
     }
 
+    @Test
+    @DisplayName("ZAP이 찍는 단계 줄을 점검 중에 읽어 준비, 둘러보기, 응답 검사, 결과 정리 순서로 알리고 찾은 페이지 수는 이어서 알린다")
+    fun reports_stages_from_the_zap_output() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<SiteScanProgressEvent>()
+        val body = listOf(
+            "echo 'Job spider started'", "sleep 0.3",
+            "echo 'Job spider found 4 URLs'", "echo 'Job passiveScan-wait started'", "sleep 0.3",
+            "echo 'Job report started'", writeReport, "exit 0",
+        ).joinToString("; ")
+
+        scanner(body).scan(target("http://localhost:3000")) { event -> events.add(event) }
+
+        assertThat(events).containsExactly(
+            SiteScanProgressEvent(SiteScanStage.PREPARING, null),
+            SiteScanProgressEvent(SiteScanStage.CRAWLING, null),
+            SiteScanProgressEvent(SiteScanStage.CRAWLING, 4),
+            SiteScanProgressEvent(SiteScanStage.INSPECTING, 4),
+            SiteScanProgressEvent(SiteScanStage.REPORTING, 4),
+        )
+    }
+
+    @Test
+    @DisplayName("단계를 알 수 있게 ZAP이 진행 줄을 찍도록 한다")
+    fun plan_turns_on_progress_output() {
+        scanner("$writeReport; exit 0").scan(target("http://localhost:3000"))
+
+        assertThat(Files.readString(planCopy)).contains("progressToStdout: true")
+    }
+
     private fun planFailure(line: String) = "printf 'Automation plan failures:\\n\\t%s\\n' '$line'; exit 1"
 
     @Test

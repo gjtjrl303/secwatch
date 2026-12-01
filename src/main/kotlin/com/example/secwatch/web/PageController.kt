@@ -1,5 +1,7 @@
 package com.example.secwatch.web
 
+import com.example.secwatch.application.CheckProgress
+import com.example.secwatch.application.CheckRequest
 import com.example.secwatch.application.CheckTrigger
 import com.example.secwatch.application.ProjectSetup
 import com.example.secwatch.application.SiteScanRunner
@@ -30,6 +32,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.servlet.mvc.support.RedirectAttributes
 import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseBody
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.util.UriComponentsBuilder
 
@@ -99,6 +102,8 @@ class PageController(
     private val siteScanRecorder: SiteScanRecorder,
     private val siteScanTargets: SiteScanTargets,
     private val checkTrigger: CheckTrigger,
+    private val progressViews: ProgressViews,
+    private val checkProgress: CheckProgress,
 ) {
     @GetMapping("/")
     fun dashboard(model: Model): String {
@@ -151,10 +156,21 @@ class PageController(
         renderDetail(id, model, e.message, null, null, ALL, tab = TAB_SETTINGS)
     }
 
+    @GetMapping("/projects/{id}/check-status")
+    @ResponseBody
+    fun checkStatus(@PathVariable id: Long): CheckStatusView {
+        projectManagement.get(id)
+        return progressViews.of(id)
+    }
+
     @PostMapping("/projects/{id}/checks")
     fun checkNow(@PathVariable id: Long, redirectAttributes: RedirectAttributes): String {
         projectManagement.get(id)
-        val message = if (checkTrigger.requestNow(id)) CHECK_STARTED else CHECK_BUSY
+        val message = when (checkTrigger.requestNow(id)) {
+            CheckRequest.STARTED -> CHECK_STARTED
+            CheckRequest.ALREADY_RUNNING -> CHECK_ALREADY_RUNNING
+            CheckRequest.BUSY -> CHECK_BUSY
+        }
         redirectAttributes.addFlashAttribute("checkMessage", message)
         return "redirect:/projects/$id"
     }
@@ -240,6 +256,8 @@ class PageController(
         val project = projectManagement.get(id)
         model.addAttribute("tab", tab)
         model.addAttribute("siteAccessError", siteAccessError)
+        model.addAttribute("progress", progressViews.of(id))
+        model.addAttribute("libraryRunning", checkProgress.isActive(id))
         model.addAttribute("deleteError", deleteError)
         addSiteScan(model, id, project.domain, siteScanError)
         val findings = findingService.list(id, null, null)
@@ -381,7 +399,8 @@ class PageController(
     }
 
     private companion object {
-        const val CHECK_STARTED = "점검을 시작했습니다. 1~2분 뒤 새로고침하면 결과와 쉬운 요약이 보입니다."
+        const val CHECK_STARTED = "점검을 시작했습니다. 끝나면 화면이 저절로 새로 그려집니다."
+        const val CHECK_ALREADY_RUNNING = "이미 점검 중입니다. 끝나면 결과가 보입니다."
         const val CHECK_BUSY = "점검 요청이 많아 지금은 시작하지 못했습니다. 잠시 뒤 다시 눌러 주세요."
         const val ALL = "all"
         const val OPEN = "open"

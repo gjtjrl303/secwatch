@@ -33,7 +33,7 @@ class ZapDockerScanner(
 ) : SiteScanner {
     private val log = LoggerFactory.getLogger(ZapDockerScanner::class.java)
 
-    override fun scan(target: SiteScanTarget): String {
+    override fun scan(target: SiteScanTarget, onProgress: (SiteScanProgressEvent) -> Unit): String {
         val targetUrl = target.url
         val localHost = localHostOf(targetUrl)
         // 컨테이너 안에서 localhost는 컨테이너 자신이라서, 이 컴퓨터를 가리키는 이름으로 바꿔 넘긴다
@@ -45,7 +45,7 @@ class ZapDockerScanner(
             val workDir = Files.createDirectory(privateDir.resolve("wrk"))
             Files.setPosixFilePermissions(workDir, PosixFilePermissions.fromString("rwxrwxrwx"))
             Files.writeString(workDir.resolve(PLAN_FILE), plan(containerUrl, target.credentials))
-            run(command(containerName, workDir), containerName, privateDir.resolve("zap.log"), secretsOf(target.credentials))
+            run(command(containerName, workDir), containerName, privateDir.resolve("zap.log"), secretsOf(target.credentials), onProgress)
 
             val report = workDir.resolve(REPORT_FILE)
             if (!Files.isRegularFile(report)) throw SiteScanFailedException("ZAP이 결과 파일을 만들지 않았습니다.")
@@ -71,7 +71,7 @@ class ZapDockerScanner(
             |    - ${quoted(origin)}
             |  parameters:
             |    failOnError: true
-            |    progressToStdout: false
+            |    progressToStdout: true
             |jobs:
             |${credentials?.let { basicAuthJob(origin, it) }.orEmpty()}- type: passiveScan-config
             |  parameters:
@@ -161,15 +161,22 @@ class ZapDockerScanner(
         zapImage, "zap.sh", "-cmd", "-addoninstall", BETA_PASSIVE_RULES, "-autorun", "/zap/wrk/$PLAN_FILE",
     )
 
-    private fun run(command: List<String>, containerName: String, logFile: Path, secrets: List<String>) {
+    private fun run(
+        command: List<String>,
+        containerName: String,
+        logFile: Path,
+        secrets: List<String>,
+        onProgress: (SiteScanProgressEvent) -> Unit,
+    ) {
         val process = try {
             ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logFile.toFile()).start()
         } catch (e: IOException) {
             throw SiteScanFailedException("Docker를 실행하지 못했습니다.", e)
         }
+        val progress = ZapProgressReader(logFile, onProgress)
         var interrupted = false
         val finished = try {
-            process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            waitWhileReading(process, progress)
         } catch (e: InterruptedException) {
             interrupted = true
             false
@@ -185,6 +192,18 @@ class ZapDockerScanner(
         }
         if (!finished) throw SiteScanFailedException("점검이 제한 시간 안에 끝나지 않았습니다.")
         if (process.exitValue() != 0) throw SiteScanFailedException(failureMessage(logFile, process.exitValue(), secrets))
+    }
+
+    /** 끝나기를 기다리면서 ZAP이 로그에 찍는 단계 줄을 읽어 알린다. */
+    private fun waitWhileReading(process: Process, progress: ZapProgressReader): Boolean {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        while (true) {
+            val left = deadline - System.nanoTime()
+            if (left <= 0) return false
+            val finished = process.waitFor(minOf(left, POLL_INTERVAL.toNanos()), TimeUnit.NANOSECONDS)
+            progress.read(complete = finished)
+            if (finished) return true
+        }
     }
 
     /** 로그를 지우기 전에 실패 이유를 읽는다. 아는 원인은 고칠 방법이 보이는 문구로 바꾸고, 모르는 원인은 서버 로그에만 남긴다. */
@@ -251,6 +270,7 @@ class ZapDockerScanner(
         const val REPORT_FILE = "report.json"
         const val CLEANUP_SECONDS = 10L
         const val MASK = "******"
+        val POLL_INTERVAL: Duration = Duration.ofMillis(500)
         const val PLAN_FAILURES = "Automation plan failures:"
         const val ACCESS_FAILED = "failed to access URL"
         const val DOCKER_DOWN = "Cannot connect to the Docker daemon"
