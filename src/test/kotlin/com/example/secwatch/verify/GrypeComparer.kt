@@ -40,10 +40,17 @@ object GrypeComparer {
             val artifact = match.path("artifact")
             val ids = listOf(match.path("vulnerability").path("id").asText()) +
                 match.path("relatedVulnerabilities").map { it.path("id").asText() }
+            val name = mavenName(artifact.path("purl").asText()) ?: artifact.path("name").asText()
             ids.filter { it.isNotBlank() }
-                .map { key(artifact.path("name").asText(), artifact.path("version").asText(), it) }
+                .map { key(name, artifact.path("version").asText(), it) }
                 .toSet()
         }
+    }
+
+    private fun mavenName(purl: String): String? {
+        if (!purl.startsWith("pkg:maven/")) return null
+        val path = purl.removePrefix("pkg:maven/").substringBefore('@').split('/')
+        return if (path.size == 2) "${path[0]}:${path[1]}" else null
     }
 
     private class Grouping(val rootOf: IntArray, val sidesByRoot: Map<Int, Set<Side>>)
