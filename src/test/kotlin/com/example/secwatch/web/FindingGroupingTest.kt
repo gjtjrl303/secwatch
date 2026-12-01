@@ -20,6 +20,7 @@ class FindingGroupingTest {
         fixedVersions = emptyList(),
         typeLabel = "t",
         typeDescription = "d",
+        explanation = null,
         fixAdvice = "f",
         status = "NEW",
         statusLabel = "새로 발견",

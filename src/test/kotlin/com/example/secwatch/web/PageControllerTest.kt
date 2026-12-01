@@ -6,6 +6,7 @@ import com.example.secwatch.dependency.DependencyRepository
 import com.example.secwatch.finding.Finding
 import com.example.secwatch.finding.FindingRepository
 import com.example.secwatch.finding.FindingStatus
+import com.example.secwatch.finding.VulnerabilityType
 import com.example.secwatch.project.Project
 import com.example.secwatch.project.ProjectRepository
 import com.example.secwatch.support.FakeExternalApiIntegrationTest
@@ -289,6 +290,28 @@ class PageControllerTest : FakeExternalApiIntegrationTest() {
             .andExpect(content().string(containsString("4.17.21 이상으로 올립니다.")))
             .andExpect(content().string(containsString("summary of GHSA-DOS")))
             .andExpect(content().string(containsString("https://osv.dev/vulnerability/GHSA-DOS")))
+    }
+
+    @Test
+    @DisplayName("쉬운 요약이 있는 항목은 자동 요약이라고 표시해 보여주고, 없는 항목은 유형 설명을 보여준다")
+    fun detail_shows_automatic_summary_or_falls_back_to_type_description() {
+        val project = saveProject()
+        saveFinding(project, "GHSA-DOS", rawJson = """{"database_specific":{"cwe_ids":["CWE-400"]}}""")
+        saveFinding(project, "GHSA-NOTYPE", packageName = "other")
+        jdbcTemplate.update(
+            "insert into vulnerability_summary(vulnerability_id, summary, model, created_at) values (?, ?, ?, now())",
+            "GHSA-NOTYPE", "큰 요청 하나로 서버가 멈출 수 있습니다.", "test-model",
+        )
+
+        val html = mockMvc.perform(get("/projects/${project.id}"))
+            .andExpect(status().isOk)
+            .andReturn().response.contentAsString
+
+        assertThat(html).contains("자동 요약", "큰 요청 하나로 서버가 멈출 수 있습니다.")
+        assertThat(html.split("자동 요약")).hasSize(2)
+        assertThat(html).contains(VulnerabilityType.DENIAL_OF_SERVICE.description)
+        assertThat(html).doesNotContain(VulnerabilityType.UNKNOWN.description)
+        assertThat(html).contains("summary of GHSA-NOTYPE", "https://osv.dev/vulnerability/GHSA-NOTYPE")
     }
 
     @Test

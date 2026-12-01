@@ -127,7 +127,9 @@
                         <td><span th:class="'badge sev-' + ${#strings.toLowerCase(f.severity)}" th:text="${f.severityLabel}"></span></td>
                         <td class="wrap-anywhere">
                             <strong th:text="${f.typeLabel}"></strong><br>
-                            <span th:text="${f.typeDescription}"></span><br>
+                            <span th:if="${f.explanation}" class="muted">자동 요약</span>
+                            <span th:if="${f.explanation}" th:text="${f.explanation}"></span>
+                            <span th:unless="${f.explanation}" th:text="${f.typeDescription}"></span><br>
                             <span class="muted" th:text="${f.summary}"></span><br>
                             <a th:href="${f.referenceUrl}" rel="noopener noreferrer" target="_blank" th:text="${f.vulnerabilityId}"></a>
                         </td>

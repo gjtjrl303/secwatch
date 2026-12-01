@@ -63,6 +63,7 @@ data class FindingRow(
     val fixedVersions: List<String>,
     val typeLabel: String,
     val typeDescription: String,
+    val explanation: String?,
     val fixAdvice: String,
     val status: String,
     val statusLabel: String,
@@ -219,7 +220,9 @@ class PageController(
         model.addAttribute("tab", tab)
         model.addAttribute("siteAccessError", siteAccessError)
         addSiteScan(model, id, project.domain, siteScanError)
-        val all = findingService.list(id, null, null).map { finding -> finding.toRow() }
+        val findings = findingService.list(id, null, null)
+        val explanations = findingService.explanations(findings.map { finding -> finding.primaryVulnerabilityId })
+        val all = findings.map { finding -> finding.toRow(explanations[finding.primaryVulnerabilityId]) }
         val open = all.filter { row -> row.status in OPEN_STATUS_NAMES }
         val shown = all
             .filter { row -> severity == null || row.severity == severity.name }
@@ -333,7 +336,7 @@ class PageController(
         lastNotifyError = lastNotifyError,
     )
 
-    private fun Finding.toRow(): FindingRow {
+    private fun Finding.toRow(explanation: String?): FindingRow {
         val fixed = fixedVersions.split(",").filter { version -> version.isNotBlank() }
         val type = vulnerabilityTypeReader.read(rawJson)
         return FindingRow(
@@ -348,6 +351,7 @@ class PageController(
             fixedVersions = fixed,
             typeLabel = type.label,
             typeDescription = type.description,
+            explanation = explanation,
             fixAdvice = FixAdvice.text(dependency.version, fixed),
             status = status.name,
             statusLabel = status.label,
