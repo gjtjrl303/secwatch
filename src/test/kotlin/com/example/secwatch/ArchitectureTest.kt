@@ -68,13 +68,14 @@ class ArchitectureTest {
         val ALLOWED_DEPENDENCIES: Map<String, List<String>> = linkedMapOf(
             "common" to emptyList(),
             "osv" to listOf("common"),
+            "explain" to listOf("common"),
             "project" to listOf("common"),
             "dependency" to listOf("common", "project"),
             "finding" to listOf("common", "project", "dependency", "osv"),
             // 알림 문구가 항목에 딸린 의존성의 이름과 버전을 쓴다(finding.dependency)
             "notify" to listOf("common", "project", "dependency", "finding"),
             "sitescan" to listOf("common", "project", "finding"),
-            "application" to listOf("common", "project", "dependency", "finding", "notify", "sitescan"),
+            "application" to listOf("common", "project", "dependency", "finding", "notify", "sitescan", "explain"),
             "web" to listOf("common", "project", "dependency", "finding", "sitescan", "application"),
         )
     }
