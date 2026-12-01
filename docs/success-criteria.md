@@ -4,7 +4,7 @@
 
 1차의 범위는 기획 문서의 1차 항목입니다. npm 의존성의 취약점 조회와 하루 한 번 재조회, 디스코드 알림, 웹 화면, 연습용 대상(OWASP Juice Shop)으로 검증하는 것까지입니다. 아래 표는 기준마다 어떻게 확인했고 결과가 어땠는지를 적었습니다. 충족하지 못했거나 일부만 충족한 것도 그대로 적었습니다.
 
-자동 테스트는 전체 191개 중 2개를 건너뛰고 나머지가 통과합니다(실패 0). 건너뛴 2개는 환경변수로 켜야 도는 실제 OSV 호출 테스트(`OsvLiveTest`)와 Juice Shop 비교(`JuiceShopComparisonTest`)입니다. Juice Shop 비교는 직접 실행했고 결과는 [Juice Shop 검증 기록](verification-juice-shop.md)에 있습니다.
+자동 테스트는 전체 191개 중 2개를 건너뛰고 나머지가 통과합니다(실패 0). 건너뛴 2개는 환경변수로 켜야 도는 실제 OSV 호출 테스트(`OsvLiveTest`)와 Grype 비교(`GrypeComparisonTest`)입니다. Juice Shop 비교는 직접 실행했고 결과는 [Juice Shop 검증 기록](verification-juice-shop.md)에 있습니다. 2차에서 Gradle SBOM으로 같은 비교를 한 결과는 [Gradle SBOM 검증 기록](verification-gradle-sbom.md)에 있습니다.
 
 ## 기준과 결과
 
