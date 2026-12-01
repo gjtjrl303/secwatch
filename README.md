@@ -14,6 +14,8 @@ docker compose up -d --wait   # MySQL
 
 사이트 점검의 Basic 인증 아이디와 비밀번호는 저장하지 않습니다. 점검할 때마다 입력하고, 그 점검에만 씁니다.
 
+`GEMINI_API_KEY`를 넣으면 점검이 끝난 뒤 취약점마다 쉬운 한국어 요약을 만듭니다. 키는 [Google AI Studio](https://aistudio.google.com)에서 만듭니다. 없으면 요약 없이 유형 설명만 보여주고, 앱과 점검은 그대로 돕니다. 보내는 것은 공개된 취약점 원문(OSV의 요약과 상세 설명)뿐이고, 프로젝트 이름과 도메인과 의존성 목록은 보내지 않습니다. 무료 등급에서는 보낸 내용이 Google의 서비스 개선에 쓰일 수 있습니다. 모델과 한 번에 묶는 수는 `secwatch.explain.model`과 `secwatch.explain.batch-size`로 바꿉니다.
+
 ## 테스트
 
 ```bash
