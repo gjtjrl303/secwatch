@@ -388,7 +388,7 @@ class PageController(
     }
 
     private companion object {
-        const val CHECK_STARTED = "점검을 시작했습니다. 1~2분 뒤 새로고침하면 결과와 쉬운 요약이 보입니다."
+        const val CHECK_STARTED = "점검을 시작했습니다. 끝나면 화면이 저절로 새로 그려집니다."
         const val CHECK_ALREADY_RUNNING = "이미 점검 중입니다. 끝나면 결과가 보입니다."
         const val CHECK_BUSY = "점검 요청이 많아 지금은 시작하지 못했습니다. 잠시 뒤 다시 눌러 주세요."
         const val ALL = "all"
