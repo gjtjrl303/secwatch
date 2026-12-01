@@ -19,18 +19,23 @@ class CheckTrigger(
     /** 커밋된 뒤에만 반응해서 새 의존성이 보이는 상태로 점검한다. 대기열이 가득 차면 버리고, 매일 재점검이 따라잡는다. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     fun onDependenciesImported(event: DependenciesImported) {
-        try {
-            checkExecutor.execute { runSafely(event.projectId) }
-        } catch (e: TaskRejectedException) {
-            log.warn("점검 요청이 가득 차 건너뜁니다. 다음 재점검 때 확인합니다. projectId={}", event.projectId)
-        }
+        requestNow(event.projectId)
+    }
+
+    /** 점검을 뒤에서 시작한다. 대기열이 가득 차서 시작하지 못하면 false를 돌려준다. */
+    fun requestNow(projectId: Long): Boolean = try {
+        checkExecutor.execute { runSafely(projectId) }
+        true
+    } catch (e: TaskRejectedException) {
+        log.warn("점검 요청이 가득 차 건너뜁니다. 다음 재점검 때 확인합니다. projectId={}", projectId)
+        false
     }
 
     private fun runSafely(projectId: Long) {
         try {
             checkRunner.run(projectId)
         } catch (e: Exception) {
-            log.error("가져온 직후 점검에 실패했습니다. projectId={}", projectId, e)
+            log.error("점검에 실패했습니다. projectId={}", projectId, e)
         }
     }
 }

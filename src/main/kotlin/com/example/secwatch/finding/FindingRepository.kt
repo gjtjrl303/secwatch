@@ -40,6 +40,15 @@ interface FindingRepository : JpaRepository<Finding, Long> {
         @Param("severity") severity: Severity?,
     ): List<Finding>
 
+    @Query(
+        """
+        select f from Finding f
+        where f.project.id = :projectId
+          and not exists (select s from VulnerabilitySummary s where s.vulnerabilityId = f.primaryVulnerabilityId)
+        """
+    )
+    fun findUnexplained(@Param("projectId") projectId: Long): List<Finding>
+
     @Query("select f from Finding f join fetch f.dependency where f.id = :id")
     fun findWithDependency(@Param("id") id: Long): Finding?
 

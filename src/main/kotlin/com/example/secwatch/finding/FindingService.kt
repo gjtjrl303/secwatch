@@ -4,6 +4,8 @@ import com.example.secwatch.common.ErrorCode
 import com.example.secwatch.common.SecwatchException
 import com.example.secwatch.common.Severity
 import com.example.secwatch.project.ProjectRepository
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.ObjectMapper
 import java.time.LocalDateTime
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -13,7 +15,10 @@ class FindingService(
     private val projectRepository: ProjectRepository,
     private val findingRepository: FindingRepository,
     private val findingStatusHistoryRepository: FindingStatusHistoryRepository,
+    private val vulnerabilitySummaryRepository: VulnerabilitySummaryRepository,
 ) {
+    private val objectMapper = ObjectMapper()
+
     @Transactional(readOnly = true)
     fun list(projectId: Long, status: FindingStatus?, severity: Severity?): List<Finding> {
         if (!projectRepository.existsById(projectId)) throw SecwatchException(ErrorCode.NOT_FOUND_PROJECT)
@@ -28,6 +33,30 @@ class FindingService(
         findingRepository.countBySeverity(FindingStatus.OPEN)
             .groupBy({ count -> count.projectId }, { count -> count.severity to count.total })
             .mapValues { (_, pairs) -> pairs.toMap() }
+
+    /** 이 프로젝트의 항목 중 쉬운 요약이 아직 없는 취약점을 번호마다 하나씩 돌려준다. */
+    @Transactional(readOnly = true)
+    fun unexplained(projectId: Long): List<UnexplainedVulnerability> =
+        findingRepository.findUnexplained(projectId)
+            .distinctBy { finding -> finding.primaryVulnerabilityId }
+            .map { finding -> UnexplainedVulnerability(finding.primaryVulnerabilityId, finding.summary, details(finding.rawJson)) }
+
+    @Transactional
+    fun saveExplanations(summaries: Map<String, String>, model: String) {
+        val now = LocalDateTime.now()
+        summaries.forEach { (id, summary) -> vulnerabilitySummaryRepository.insertIfAbsent(id, summary, model, now) }
+    }
+
+    @Transactional(readOnly = true)
+    fun explanations(vulnerabilityIds: Collection<String>): Map<String, String> =
+        if (vulnerabilityIds.isEmpty()) emptyMap()
+        else vulnerabilitySummaryRepository.findAllById(vulnerabilityIds.toSet()).associate { saved -> saved.vulnerabilityId to saved.summary }
+
+    private fun details(rawJson: String): String = try {
+        objectMapper.readTree(rawJson).path("details").asText("")
+    } catch (e: JsonProcessingException) {
+        ""
+    }
 
     @Transactional
     fun changeStatus(findingId: Long, newStatus: FindingStatus, projectId: Long? = null): Finding {

@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component
 class CheckRunner(
     private val checkService: CheckService,
     private val newFindingNotifier: NewFindingNotifier,
+    private val vulnerabilityExplanation: VulnerabilityExplanation,
 ) {
     private val log = LoggerFactory.getLogger(CheckRunner::class.java)
 
@@ -20,5 +21,11 @@ class CheckRunner(
             log.error("점검 중 예외가 났습니다. 알림은 계속 시도합니다. projectId={}", projectId, e)
         }
         newFindingNotifier.notifyPending(projectId)
+        // 알림을 늦추지 않도록 요약은 알림 뒤에 만든다
+        try {
+            vulnerabilityExplanation.explainMissing(projectId)
+        } catch (e: Exception) {
+            log.error("쉬운 요약을 만드는 중 예외가 났습니다. projectId={}", projectId, e)
+        }
     }
 }
