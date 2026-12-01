@@ -46,6 +46,24 @@
                 </li>
             </ol>
             <th:block th:each="step : ${panel.steps}"><p th:if="${step.state == 'current'}" class="step-desc" th:text="${step.description}"></p></th:block>
+            <div th:if="${panel.live}" class="live">
+                <div class="live-col">
+                    <h3 class="live-title" th:text="'연 페이지 ' + ${panel.live.pagesOpened} + '개'"></h3>
+                    <ul class="live-list">
+                        <li th:each="page : ${panel.live.recentPages}" class="live-page" th:text="${page}"></li>
+                    </ul>
+                </div>
+                <div class="live-col">
+                    <h3 class="live-title" th:text="'찾은 문제 ' + ${#lists.size(panel.live.alerts)} + '종'"></h3>
+                    <ul class="live-list">
+                        <li th:each="alert : ${panel.live.alerts}" class="live-alert">
+                            <span th:class="'badge ' + ${alert.badge}" th:text="${alert.riskLabel}"></span>
+                            <span class="live-name" th:text="${alert.name}"></span>
+                            <span class="live-count" th:text="${alert.count} + '건'"></span>
+                        </li>
+                    </ul>
+                </div>
+            </div>
         </div>
         <noscript><p class="step-desc">끝나면 새로고침해 주세요.</p></noscript>
     </section>

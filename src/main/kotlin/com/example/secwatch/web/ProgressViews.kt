@@ -13,7 +13,11 @@ import org.springframework.stereotype.Component
 
 data class StepView(val label: String, val description: String, val state: String, val detail: String?)
 
-data class ProgressPanel(val title: String, val note: String?, val steps: List<StepView>)
+data class LiveAlertView(val name: String, val riskLabel: String, val badge: String, val count: Int)
+
+data class LiveView(val pagesOpened: Int, val recentPages: List<String>, val alerts: List<LiveAlertView>)
+
+data class ProgressPanel(val title: String, val note: String?, val steps: List<StepView>, val live: LiveView? = null)
 
 data class CheckStatusView(val running: Boolean, val panels: List<ProgressPanel>)
 
@@ -51,7 +55,13 @@ class ProgressViews(
             val detail = if (step.stage == SiteScanStage.CRAWLING) crawlingDetail(state, snapshot) else null
             StepView(step.label, step.description, state, detail)
         }
-        return ProgressPanel("사이트 점검", null, steps)
+        return ProgressPanel("사이트 점검", null, steps, snapshot?.let(::liveOf))
+    }
+
+    private fun liveOf(snapshot: SiteScanProgressSnapshot): LiveView? {
+        if (snapshot.pagesOpened == 0 && snapshot.alerts.isEmpty()) return null
+        val alerts = snapshot.alerts.map { alert -> LiveAlertView(alert.name, alert.risk.label, SITE_RISK_BADGES.getValue(alert.risk), alert.count) }
+        return LiveView(snapshot.pagesOpened, snapshot.recentPages, alerts)
     }
 
     private fun crawlingDetail(state: String, snapshot: SiteScanProgressSnapshot?): String? {
