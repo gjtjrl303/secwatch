@@ -302,20 +302,37 @@ class ZapDockerScanner(
         return "ZAP 점검이 실패했습니다."
     }
 
+    /**
+     * ZAP을 켜 둔 채 쓰기 때문에 점검이 끝나도 컨테이너는 스스로 꺼지지 않는다.
+     * 지우지 못하면 결과는 그대로 두고, 손으로 지울 수 있게 컨테이너 이름을 남긴다.
+     */
     private fun removeContainer(containerName: String) {
-        val removal = try {
-            ProcessBuilder(dockerCommand, "rm", "-f", containerName).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+        val outputFile = try {
+            Files.createTempFile("secwatch-zap-rm", ".txt")
         } catch (e: IOException) {
-            // 컨테이너는 --rm으로 띄워서 끝나면 스스로 지워진다
-            return
+            null
         }
         try {
-            removal.waitFor(CLEANUP_SECONDS, TimeUnit.SECONDS)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
+            val removal = ProcessBuilder(dockerCommand, "rm", "-f", containerName).redirectErrorStream(true)
+                .redirectOutput(outputFile?.toFile()?.let(ProcessBuilder.Redirect::to) ?: ProcessBuilder.Redirect.DISCARD).start()
+            val finished = try {
+                removal.waitFor(CLEANUP_SECONDS, TimeUnit.SECONDS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            } finally {
+                if (removal.isAlive) removal.destroyForcibly()
+            }
+            val output = outputFile?.let(::readLines).orEmpty()
+            when {
+                !finished -> log.warn("ZAP 컨테이너를 지우지 못했습니다. 지우는 명령이 {}초 안에 끝나지 않았습니다. 컨테이너={}", CLEANUP_SECONDS, containerName)
+                removal.exitValue() == 0 || output.any { line -> NO_SUCH_CONTAINER in line } -> Unit
+                else -> log.warn("ZAP 컨테이너를 지우지 못했습니다. 컨테이너={}, 종료 코드={}, 출력={}", containerName, removal.exitValue(), output.takeLast(3).joinToString(" | "))
+            }
+        } catch (e: IOException) {
+            log.warn("ZAP 컨테이너를 지우지 못했습니다. Docker를 실행하지 못했습니다. 컨테이너={}", containerName, e)
         } finally {
-            if (removal.isAlive) removal.destroyForcibly()
+            outputFile?.let { file -> Files.deleteIfExists(file) }
         }
     }
 
@@ -353,6 +370,7 @@ class ZapDockerScanner(
         const val MASK = "******"
         const val ACCESS_FAILED = "failed to access URL"
         const val DOCKER_DOWN = "Cannot connect to the Docker daemon"
+        const val NO_SUCH_CONTAINER = "No such container"
         val UNKNOWN_HOST = listOf("Name or service not known", "UnknownHost", "No address associated with hostname")
 
         // 이 규칙은 Basic 인증 헤더를 보면 아이디와 비밀번호를 풀어서 결과에 적는다. 헤더는 우리가 붙인 것이라 끈다.

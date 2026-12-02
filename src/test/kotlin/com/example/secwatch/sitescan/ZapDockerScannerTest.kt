@@ -592,7 +592,7 @@ class ZapDockerScannerTest {
 
     @Test
     @DisplayName("컨테이너를 지우는 명령이 끝나지 않으면 그 명령도 강제로 끝낸다")
-    fun stuck_cleanup_command_is_killed() {
+    fun stuck_cleanup_command_is_killed(output: CapturedOutput) {
         val pidFile = tempDir.resolve("rm.pid")
         api.steps = neverFinishes
         val scanner = scanner(timeout = Duration.ofMillis(300), onRemove = "echo \$\$ > \"$pidFile\"; exec sleep 60")
@@ -601,6 +601,26 @@ class ZapDockerScannerTest {
 
         val pid = Files.readString(pidFile).trim().toLong()
         Awaitility.await().atMost(Duration.ofSeconds(5)).until { !ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }
+        assertThat(output.out).contains("ZAP 컨테이너를 지우지 못했습니다").contains(removedContainer())
+    }
+
+    private fun removedContainer() = Files.readAllLines(calls).last().removePrefix("rm -f ").trim()
+
+    @Test
+    @DisplayName("컨테이너를 지우지 못하면 점검 결과는 그대로 돌려주고, 손으로 지울 수 있게 컨테이너 이름을 서버 로그에 남긴다")
+    fun failed_removal_is_logged_with_the_container_name(output: CapturedOutput) {
+        val result = scanner(onRemove = "echo 'Error response from daemon: cannot remove container'; exit 1").scan(target("http://localhost:3000"))
+
+        assertThat(result).isEqualTo("""{"target":"http://localhost:3000"}""")
+        assertThat(output.out).contains("ZAP 컨테이너를 지우지 못했습니다").contains(removedContainer()).contains("cannot remove container")
+    }
+
+    @Test
+    @DisplayName("컨테이너가 이미 없어서 지우지 못한 것은 실패로 남기지 않는다")
+    fun already_removed_container_is_not_a_failure(output: CapturedOutput) {
+        scanner(onRemove = "echo 'Error response from daemon: No such container: x'; exit 1").scan(target("http://localhost:3000"))
+
+        assertThat(output.out).doesNotContain("ZAP 컨테이너를 지우지 못했습니다")
     }
 
     @Test
