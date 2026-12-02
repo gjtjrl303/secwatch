@@ -1,11 +1,7 @@
 package com.example.secwatch.sitescan
 
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
-
-/** ZAP이 단계를 시작하고 끝낼 때 찍는 줄을 읽어, 바뀐 단계만 한 번씩 알린다. */
-class ZapProgressReader(private val logFile: Path, private val onProgress: (SiteScanProgressEvent) -> Unit) {
+/** 점검 계획의 진행 줄을 읽어, 바뀐 단계만 한 번씩 알린다. */
+class ZapProgressReader(private val onProgress: (SiteScanProgressEvent) -> Unit) {
     private var readLines = 0
     private var last: SiteScanProgressEvent? = null
 
@@ -13,17 +9,10 @@ class ZapProgressReader(private val logFile: Path, private val onProgress: (Site
         report(SiteScanProgressEvent(SiteScanStage.PREPARING, null))
     }
 
-    /** 아직 쓰는 중인 마지막 줄은 [complete]가 아니면 다음에 읽는다. */
-    fun read(complete: Boolean) {
-        val text = try {
-            Files.readString(logFile)
-        } catch (e: IOException) {
-            return
-        }
-        val lines = text.split('\n')
-        val usable = if (complete) lines else lines.dropLast(1)
-        usable.drop(readLines).forEach { line -> eventOf(line)?.let(::report) }
-        readLines = maxOf(readLines, usable.size)
+    /** [lines]는 계획을 시작한 뒤 쌓인 진행 줄 전체다. 지난번에 읽은 줄 다음부터 읽는다. */
+    fun read(lines: List<String>) {
+        lines.drop(readLines).forEach { line -> eventOf(line)?.let(::report) }
+        readLines = maxOf(readLines, lines.size)
     }
 
     private fun eventOf(line: String): SiteScanProgressEvent? {

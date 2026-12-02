@@ -11,6 +11,33 @@
         return node;
     };
 
+    const columnOf = (title, items) => {
+        const column = el("div", "live-col");
+        const list = el("ul", "live-list");
+        items.forEach((item) => list.append(item));
+        column.append(el("h3", "live-title", title), list);
+        return column;
+    };
+
+    const liveOf = (live) => {
+        const box = el("div", "live");
+        const pages = live.recentPages.map((page) => el("li", "live-page", page));
+        const alerts = live.alerts.map((alert) => {
+            const item = el("li", "live-alert");
+            item.append(
+                el("span", "badge " + alert.badge, alert.riskLabel),
+                el("span", "live-name", alert.name),
+                el("span", "live-count", alert.count + "건"),
+            );
+            return item;
+        });
+        box.append(
+            columnOf("연 페이지 " + live.pagesOpened + "개", pages),
+            columnOf("찾은 문제 " + live.alerts.length + "종", alerts),
+        );
+        return box;
+    };
+
     const panelOf = (panel) => {
         const box = el("div", "progress-panel");
         const head = el("div", "progress-head");
@@ -32,6 +59,7 @@
         });
         box.append(head, steps);
         if (current) box.append(el("p", "step-desc", current.description));
+        if (panel.live) box.append(liveOf(panel.live));
         return box;
     };
 

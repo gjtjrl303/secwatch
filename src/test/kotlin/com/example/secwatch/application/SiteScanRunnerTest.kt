@@ -4,7 +4,10 @@ import com.example.secwatch.common.ErrorCode
 import com.example.secwatch.common.SecwatchException
 import com.example.secwatch.project.ProjectManagement
 import com.example.secwatch.project.SiteCredentials
+import com.example.secwatch.sitescan.SiteRisk
 import com.example.secwatch.sitescan.SiteScanFailedException
+import com.example.secwatch.sitescan.SiteScanLiveAlert
+import com.example.secwatch.sitescan.SiteScanLiveEvent
 import com.example.secwatch.sitescan.SiteScanProgressEvent
 import com.example.secwatch.sitescan.SiteScanStage
 import com.example.secwatch.support.FakeExternalApiIntegrationTest
@@ -78,6 +81,33 @@ class SiteScanRunnerTest : FakeExternalApiIntegrationTest() {
         assertThat(seen?.stage).isEqualTo(SiteScanStage.INSPECTING)
         assertThat(seen?.pagesFound).isEqualTo(12)
         Awaitility.await().atMost(Duration.ofSeconds(5)).until { siteScanProgress.current(projectId) == null }
+    }
+
+    @Test
+    @DisplayName("점검하는 동안 연 페이지 수와 최근 페이지, 이름과 위험도별로 묶은 문제 수를 알 수 있다")
+    fun live_pages_and_alerts_are_visible_while_scanning() {
+        fun alert(name: String, risk: SiteRisk) = SiteScanLiveAlert(name, risk, "http://localhost:3000/")
+        fakeSiteScanner.liveEvents = listOf(
+            SiteScanLiveEvent((1..7).map { n -> "http://localhost:3000/p$n" }, listOf(alert("Cookie", SiteRisk.LOW))),
+            SiteScanLiveEvent(
+                listOf("http://localhost:3000/p8"),
+                listOf(alert("CSP", SiteRisk.MEDIUM), alert("Cookie", SiteRisk.LOW), alert("Cookie", SiteRisk.LOW), alert("Info", SiteRisk.INFORMATIONAL)),
+            ),
+        )
+        var seen: SiteScanProgressSnapshot? = null
+        fakeSiteScanner.onScan = { seen = siteScanProgress.current(projectId) }
+
+        awaitFinished(runner.request(projectId))
+
+        assertThat(seen?.pagesOpened).isEqualTo(8)
+        assertThat(seen?.recentPages).containsExactly(
+            "http://localhost:3000/p8", "http://localhost:3000/p7", "http://localhost:3000/p6", "http://localhost:3000/p5", "http://localhost:3000/p4",
+        )
+        assertThat(seen?.alerts).containsExactly(
+            SiteScanAlertCount("CSP", SiteRisk.MEDIUM, 1),
+            SiteScanAlertCount("Cookie", SiteRisk.LOW, 3),
+            SiteScanAlertCount("Info", SiteRisk.INFORMATIONAL, 1),
+        )
     }
 
     @Test

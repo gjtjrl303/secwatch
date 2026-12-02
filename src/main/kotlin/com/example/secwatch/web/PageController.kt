@@ -415,12 +415,13 @@ class PageController(
             SiteScanStatus.SUCCEEDED to "성공",
             SiteScanStatus.FAILED to "실패",
         )
-        val SITE_RISK_BADGES = mapOf(
-            SiteRisk.HIGH to "sev-high",
-            SiteRisk.MEDIUM to "sev-moderate",
-            SiteRisk.LOW to "sev-low",
-            SiteRisk.INFORMATIONAL to "sev-unclassified",
-        )
         val OPEN_STATUS_NAMES = FindingStatus.OPEN.map { status -> status.name }.toSet()
     }
 }
+
+internal val SITE_RISK_BADGES = mapOf(
+    SiteRisk.HIGH to "sev-high",
+    SiteRisk.MEDIUM to "sev-moderate",
+    SiteRisk.LOW to "sev-low",
+    SiteRisk.INFORMATIONAL to "sev-unclassified",
+)

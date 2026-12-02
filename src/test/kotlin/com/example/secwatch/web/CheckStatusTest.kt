@@ -5,6 +5,9 @@ import com.example.secwatch.application.CheckStage
 import com.example.secwatch.application.SiteScanProgress
 import com.example.secwatch.project.Project
 import com.example.secwatch.project.ProjectRepository
+import com.example.secwatch.sitescan.SiteRisk
+import com.example.secwatch.sitescan.SiteScanLiveAlert
+import com.example.secwatch.sitescan.SiteScanLiveEvent
 import com.example.secwatch.sitescan.SiteScanProgressEvent
 import com.example.secwatch.sitescan.SiteScanRecorder
 import com.example.secwatch.sitescan.SiteScanStage
@@ -100,6 +103,53 @@ class CheckStatusTest : FakeExternalApiIntegrationTest() {
             .andExpect(jsonPath("$.panels[0].steps[1].detail").value("페이지 12개 찾음"))
             .andExpect(jsonPath("$.panels[0].steps[2].label").value("응답 검사하기"))
             .andExpect(jsonPath("$.panels[0].steps[2].state").value("current"))
+    }
+
+    @Test
+    @DisplayName("사이트 점검 중이면 연 페이지와 찾은 문제 목록을 돌려준다")
+    fun site_scan_live_lists() {
+        siteScanRecorder.start(projectId)
+        siteScanProgress.update(projectId, SiteScanProgressEvent(SiteScanStage.CRAWLING, null))
+        siteScanProgress.record(
+            projectId,
+            SiteScanLiveEvent(
+                listOf("http://localhost:3000/", "http://localhost:3000/login"),
+                listOf(SiteScanLiveAlert("Cookie No HttpOnly Flag", SiteRisk.LOW, "http://localhost:3000/login")),
+            ),
+        )
+
+        mockMvc.perform(get("/projects/$projectId/check-status"))
+            .andExpect(jsonPath("$.panels[0].live.pagesOpened").value(2))
+            .andExpect(jsonPath("$.panels[0].live.recentPages[0]").value("http://localhost:3000/login"))
+            .andExpect(jsonPath("$.panels[0].live.alerts[0].name").value("Cookie No HttpOnly Flag"))
+            .andExpect(jsonPath("$.panels[0].live.alerts[0].riskLabel").value("낮음"))
+            .andExpect(jsonPath("$.panels[0].live.alerts[0].badge").value("sev-low"))
+            .andExpect(jsonPath("$.panels[0].live.alerts[0].count").value(1))
+    }
+
+    @Test
+    @DisplayName("사이트 점검 중이면 상세 화면에도 연 페이지와 찾은 문제 목록이 있다")
+    fun detail_shows_site_live_lists() {
+        siteScanRecorder.start(projectId)
+        siteScanProgress.record(
+            projectId,
+            SiteScanLiveEvent(listOf("http://localhost:3000/login"), listOf(SiteScanLiveAlert("Cookie No HttpOnly Flag", SiteRisk.LOW, "http://localhost:3000/login"))),
+        )
+
+        mockMvc.perform(get("/projects/$projectId"))
+            .andExpect(content().string(containsString("연 페이지 1개")))
+            .andExpect(content().string(containsString("http://localhost:3000/login")))
+            .andExpect(content().string(containsString("Cookie No HttpOnly Flag")))
+    }
+
+    @Test
+    @DisplayName("아직 받은 목록이 없으면 목록을 보내지 않는다")
+    fun no_live_lists_before_anything_is_found() {
+        siteScanRecorder.start(projectId)
+        siteScanProgress.update(projectId, SiteScanProgressEvent(SiteScanStage.PREPARING, null))
+
+        mockMvc.perform(get("/projects/$projectId/check-status"))
+            .andExpect(jsonPath("$.panels[0].live").doesNotExist())
     }
 
     @Test
