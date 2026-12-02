@@ -524,9 +524,11 @@ class ZapDockerScannerTest {
     @DisplayName("ZAP이 응답 본문을 보내다 멈춰도 제한 시간에 끝내고 컨테이너를 지운다")
     fun stalled_response_body_times_out() {
         api.stallProgress = true
+        val startedAt = System.nanoTime()
 
         val message = messageOf { scanner(timeout = Duration.ofSeconds(1)).scan(target("http://localhost:3000")) }
 
+        assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isLessThan(Duration.ofSeconds(5))
         assertThat(message).isEqualTo("점검이 제한 시간 안에 끝나지 않았습니다.")
         assertThat(Files.readAllLines(calls).last()).startsWith("rm -f secwatch-zap-")
     }
